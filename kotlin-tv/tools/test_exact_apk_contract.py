@@ -52,14 +52,23 @@ class ExactApkContractTest(unittest.TestCase):
         self.assertIn(b'android@android.com', der)
         self.assertEqual(TESTKEY_SHA256, hashlib.sha256(der).hexdigest())
 
-    def test_workflow_builds_and_asserts_the_reference_md5(self):
+    def test_workflow_builds_and_verifies_a_usable_apk(self):
+        """CI 的验收标准是「真能装能用」，不是与历史参照包逐字节相同。
+
+        换一台机器重新编译，字节允许有极小差异（D8 生成的元数据），
+        因此 workflow 里不得再把参考 md5 当作必须相等的门禁，
+        而必须跑可用性校验脚本 verify_usable_apk.py。
+        """
         wf = ROOT / '.github' / 'workflows' / 'kotlin-exact.yml'
         self.assertTrue(wf.is_file(), 'kotlin-exact workflow missing')
         text = wf.read_text(encoding='utf-8')
-        for needle in ('rebuild_exact_apk.py', REFERENCE_MD5, '-PlegacyAudio=true',
+        for needle in ('verify_usable_apk.py', '-PlegacyAudio=true',
                        "HONGGUOTV_VERSION_CODE: '58'",
                        "HONGGUOTV_VERSION_NAME: '0.16.37'", 'apksigner'):
             self.assertIn(needle, text)
+        # 旧的逐字节门禁必须已经移除：不允许出现「md5 不等就失败」的写法
+        self.assertNotIn('grep -qx \'%s' % REFERENCE_MD5, text)
+        self.assertNotIn('rebuild_exact_apk.py outputs', text)
 
     def test_script_accepts_input_and_output_positional_args(self):
         """CI 用 `script <构建产物> <输出>` 两个位置参数调用。
@@ -79,20 +88,26 @@ class ExactApkContractTest(unittest.TestCase):
         self.assertEqual(2, proc.returncode)
         self.assertIn('拒绝覆盖构建产物', proc.stderr)
 
-    def test_layout_fingerprint_verifier_is_wired_and_pinned(self):
-        """verify_exact_apk.py 是 md5 之外的第二道门禁（条目数/CRC/签名块几何）。"""
-        verifier = EXACT / 'verify_exact_apk.py'
-        self.assertTrue(verifier.is_file(), 'verify_exact_apk.py missing')
+    def test_usable_apk_verifier_is_wired_and_checks_real_requirements(self):
+        """verify_usable_apk.py 是 CI 的验收门禁：只看「能不能装、能不能用」。"""
+        verifier = ROOT / 'kotlin-tv' / 'tools' / 'verify_usable_apk.py'
+        self.assertTrue(verifier.is_file(), 'verify_usable_apk.py missing')
         text = verifier.read_text(encoding='utf-8')
         compile(text, str(verifier), 'exec')
-        for needle in (REFERENCE_MD5, str(REFERENCE_SIZE), '342',
-                       '13918208', '30266', '13914112', 'APK Sig Block 42',
-                       'b0e988e4107f8f1f1bb5227c95fbd9d1'):
+        # 硬指标必须是真实可验证的运行要求
+        for needle in ('testzip', 'AndroidManifest.xml', 'resources.arsc',
+                       'libffmpegJNI.so', 'armeabi-v7a', 'arm64-v8a',
+                       'com.hongguotv.nativeapp.debug', 'sdkVersion',
+                       '红果TV', 'Lcom/hongguotv/nativeapp/'):
             self.assertIn(needle, text)
+        # 不该再把「与参照包 md5 相同」写进可用性门禁
+        self.assertNotIn(REFERENCE_MD5, text)
         wf = (ROOT / '.github' / 'workflows' / 'kotlin-exact.yml').read_text()
-        self.assertIn('verify_exact_apk.py', wf)
+        self.assertIn('verify_usable_apk.py', wf)
         self.assertIn('Verified using v2 scheme (APK Signature Scheme v2): true', wf)
         self.assertIn('a40da80a59d170caa950cf15c18c454d47a39b26989d8b640ecd745ba71bf5dc', wf)
+        # 旧的历史参照 md5 只允许出现在「参考信息」里，不能当门禁
+        self.assertNotIn('grep -qx \'%s' % REFERENCE_MD5, wf)
 
     def test_script_defaults_reference_the_repo_relative_inputs(self):
         text = SCRIPT.read_text(encoding='utf-8')

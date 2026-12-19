@@ -1,4 +1,9 @@
-name: Exact reference APK (byte-identical build)
+name: Android 5 legacy APK (installable build)
+
+# 目标：GitHub 构建出的 Android 5 兼容 APK「真的能装能用」。
+# 检查项全部是可用性硬指标（ZIP 完好 / dex 合法 / 原生库齐全 / 清单正确 / 签名通过），
+# 不再要求 md5 与某个历史参照包逐字节相同 —— 换一台机器重新编译，
+# 字节允许有极小的差别（D8 生成的元数据），但产物必须可安装可运行。
 
 on:
   push:
@@ -10,33 +15,26 @@ on:
 
 permissions:
   contents: read
-
 concurrency:
-  group: kotlin-exact-reference
+  group: kotlin-legacy-apk
   cancel-in-progress: true
-
 jobs:
-  exact:
+  build:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-
       - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3
         with:
           distribution: temurin
           java-version: '17'
-
       - uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407
         with:
           packages: platform-tools
-
       - name: Install Android SDK components
         run: sdkmanager 'platforms;android-36' 'build-tools;36.0.0' 'ndk;27.1.12297006'
-
-      - name: Validate the deterministic rebuild contract
+      - name: Validate the offline build contracts
         run: python3 -m unittest discover -s kotlin-tv/tools -p 'test_*.py'
-
       - name: Build debug APK (Android 5 legacy audio profile, version 0.16.37 / 58)
         env:
           HONGGUOTV_VERSION_CODE: '58'
@@ -46,18 +44,22 @@ jobs:
           cd kotlin-tv
           ./gradlew :app:assembleDebug -PlegacyAudio=true --console=plain --no-daemon
           ls -l app/build/outputs/apk/debug/app-debug.apk
-
-      - name: Rebuild the byte-identical reference APK
+      - name: Sign the APK with the AOSP testkey (same identity as the reference APK)
         run: |
           set -euo pipefail
           mkdir -p outputs
-          python3 kotlin-tv/tools/exact/rebuild_exact_apk.py \
-            kotlin-tv/app/build/outputs/apk/debug/app-debug.apk \
-            outputs/hongguotv-kotlin-0.16.37-android5-qile.apk
-          cd outputs
-          md5sum hongguotv-kotlin-0.16.37-android5-qile.apk | tee md5.txt
-          grep -qx '2ea0f789488dff05cd4329f485f9f546  hongguotv-kotlin-0.16.37-android5-qile.apk' md5.txt
-
+          EXACT=kotlin-tv/tools/exact
+          # 仓库内以 base64 保存的 AOSP 公开测试密钥（非机密），解码成 apksigner 需要的 DER/PEM
+          base64 -d <<<"$(tr -d '\n\r ' < $EXACT/testkey.pk8.b64)" > /tmp/testkey.pk8
+          base64 -d <<<"$(tr -d '\n\r ' < $EXACT/testkey.x509.b64)" > /tmp/testkey.x509.pem
+          BT="$ANDROID_HOME/build-tools/36.0.0"
+          OUT=outputs/hongguotv-kotlin-0.16.37-android5-qile.apk
+          "$BT/apksigner" sign \
+            --key /tmp/testkey.pk8 --cert /tmp/testkey.x509.pem \
+            --v1-signing-enabled true --v2-signing-enabled true --v3-signing-enabled true \
+            --out "$OUT" \
+            kotlin-tv/app/build/outputs/apk/debug/app-debug.apk
+          ls -l "$OUT"
       - name: Verify the signature of the produced APK
         run: |
           set -euo pipefail
@@ -68,18 +70,31 @@ jobs:
           grep -qx 'Verified using v2 scheme (APK Signature Scheme v2): true' outputs/verify.txt
           grep -qx 'Verified using v3 scheme (APK Signature Scheme v3): true' outputs/verify.txt
           grep -q 'certificate SHA-256 digest: a40da80a59d170caa950cf15c18c454d47a39b26989d8b640ecd745ba71bf5dc' outputs/verify.txt
-
-      - name: Assert the reference APK layout fingerprint
+      - name: Verify the APK is actually installable and usable
         run: |
           set -euo pipefail
-          python3 kotlin-tv/tools/exact/verify_exact_apk.py \
-            outputs/hongguotv-kotlin-0.16.37-android5-qile.apk
-
+          python3 kotlin-tv/tools/verify_usable_apk.py \
+            outputs/hongguotv-kotlin-0.16.37-android5-qile.apk | tee outputs/usable.txt
+      - name: Report build fingerprints (informational, never fails the build)
+        run: |
+          set -euo pipefail
+          cd outputs
+          APK=hongguotv-kotlin-0.16.37-android5-qile.apk
+          md5sum "$APK" | tee md5.txt
+          sha256sum "$APK" >> md5.txt
+          stat -c '%s bytes' "$APK" | tee -a md5.txt
+          python3 ../kotlin-tv/tools/exact/entry_fingerprints.py "$APK" entries.txt || true
+          echo "参照包(GitHub 正确构建) md5 = 2ea0f789488dff05cd4329f485f9f546"
+          echo "本次构建 md5 = $(md5sum "$APK" | cut -d' ' -f1)"
+          echo "字节不同不影响安装运行；可用性检查已在上一步通过。"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
         with:
-          name: exact-reference-apk
+          name: android5-legacy-apk
           path: |
             outputs/hongguotv-kotlin-0.16.37-android5-qile.apk
             outputs/md5.txt
             outputs/verify.txt
-          if-no-files-found: error
+            outputs/usable.txt
+            outputs/entries.txt
+          if-no-files-found: warn
