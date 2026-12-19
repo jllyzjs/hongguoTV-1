@@ -889,8 +889,14 @@ constructor(
         val request = signedRequest(signed.url, signed).apply {
             if (identity.cookie.isNotBlank()) header("Cookie", identity.cookie)
         }
+        val rawBody = fetchOnce(request, searchHttp, refreshTicket = false)
+        // 诊断开关（零开销）：设了 HGTV_DUMP_SEARCH=路径 时，
+        // 把搜索原始响应落盘便于线上排查。
+        System.getenv("HGTV_DUMP_SEARCH")?.let { path ->
+            runCatching { java.io.File(path).writeText(rawBody) }
+        }
         val result = try {
-            SearchPayload.parse(fetchOnce(request, searchHttp, refreshTicket = false), type, keyword)
+            SearchPayload.parse(rawBody, type, keyword)
         } catch (missing: SearchTabMissingException) {
             rememberSearchCursor(type, keyword, page, SearchCursor("", "", null, clock(), false, identity))
             throw missing

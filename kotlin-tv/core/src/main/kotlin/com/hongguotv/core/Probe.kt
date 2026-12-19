@@ -7,6 +7,77 @@ import okhttp3.OkHttpClient
 fun main(args: Array<String>) {
     val repository = if (args.contains("--http1")) ContentRepository(http = OkHttpClient.Builder()
         .protocols(listOf(okhttp3.Protocol.HTTP_1_1)).build()) else ContentRepository()
+    if (args.contains("--verify-covers")) {
+        // 端到端验证「找剧封面能不能显示」：走真实签名搜索，取 normalizeCoverUrl 之后的最终地址，
+        // 逐个下载并检查字节魔数。封面空白是解码阶段失败，所以只检查 HTTP 200 不够，
+        // 必须确认拿到的是 Android 能解的容器（RIFF/WEBP、JPEG、PNG）。
+        val at = args.indexOf("--verify-covers")
+        val keywords = args.drop(at + 1).filter { !it.startsWith("--") }.ifEmpty { listOf("大佬", "总裁", "战神", "无限") }
+        var ok = 0
+        var bad = 0
+        val seen = mutableSetOf<String>()
+        try {
+            for (keyword in keywords) {
+                val page = runCatching { repository.search(keyword, 1, ContentType.SHORT) }.getOrNull()
+                if (page == null || page.items.isEmpty()) {
+                    println("keyword=$keyword; result=EMPTY_SEARCH")
+                    continue
+                }
+                for (item in page.items) {
+                    val cover = item.cover
+                    if (cover.isEmpty()) {
+                        println("keyword=$keyword; id=${item.id}; result=NO_COVER_URL")
+                        bad++
+                        continue
+                    }
+                    if (!seen.add(cover)) continue
+                    val verdict = runCatching {
+                        coverImageRequest(cover).build().let { request ->
+                            repository.http.newCall(request).execute().use { response ->
+                                val body = response.body?.bytes() ?: ByteArray(0)
+                                val type = response.header("Content-Type").orEmpty()
+                                val format = when {
+                                    body.size >= 12 && String(body, 0, 4) == "RIFF" && String(body, 8, 4) == "WEBP" -> "webp"
+                                    body.size >= 3 && body[0] == 0xFF.toByte() && body[1] == 0xD8.toByte() -> "jpeg"
+                                    body.size >= 8 && body[0] == 0x89.toByte() && body[1] == 0x50.toByte() -> "png"
+                                    body.size >= 12 && String(body, 4, 4) == "ftyp" -> "heif/iso-bmff"
+                                    else -> "unknown"
+                                }
+                                Triple(response.code, type, format)
+                            }
+                        }
+                    }.getOrElse { Triple(-1, "exception", it.javaClass.simpleName) }
+                    val (code, type, format) = verdict
+                    val decodable = format in setOf("webp", "jpeg", "png")
+                    if (code == 200 && decodable) ok++ else bad++
+                    println(
+                        "keyword=$keyword; id=${item.id}; code=$code; type=$type; format=$format; " +
+                            "decodable=$decodable; url=$cover"
+                    )
+                }
+            }
+            println("verify-covers summary: decodable=$ok; broken=$bad")
+            check(ok > 0 && bad == 0) { "封面验证失败: broken=$bad" }
+        } finally {
+            repository.http.connectionPool.evictAll()
+            repository.http.dispatcher.executorService.shutdown()
+        }
+        return
+    }
+    if (args.contains("--search-cover")) {
+        val keyword = args.getOrNull(args.indexOf("--search-cover") + 1) ?: "大佬，你该出手了"
+        try {
+            val page = repository.search(keyword, 1, ContentType.SHORT)
+            println("keyword=$keyword; count=${page.items.size}")
+            for (item in page.items.take(12)) {
+                println("id=${item.id}; title=${item.title}; cover=${item.cover}")
+            }
+        } finally {
+            repository.http.connectionPool.evictAll()
+            repository.http.dispatcher.executorService.shutdown()
+        }
+        return
+    }
     if (args.contains("--verify-directory")) {
         try {
             for ((series, minimumCount) in listOf("7709114780467858456" to 210, "7710503618658454553" to 78)) {
