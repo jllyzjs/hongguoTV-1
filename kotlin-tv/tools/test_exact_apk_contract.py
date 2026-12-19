@@ -79,6 +79,21 @@ class ExactApkContractTest(unittest.TestCase):
         self.assertEqual(2, proc.returncode)
         self.assertIn('拒绝覆盖构建产物', proc.stderr)
 
+    def test_layout_fingerprint_verifier_is_wired_and_pinned(self):
+        """verify_exact_apk.py 是 md5 之外的第二道门禁（条目数/CRC/签名块几何）。"""
+        verifier = EXACT / 'verify_exact_apk.py'
+        self.assertTrue(verifier.is_file(), 'verify_exact_apk.py missing')
+        text = verifier.read_text(encoding='utf-8')
+        compile(text, str(verifier), 'exec')
+        for needle in (REFERENCE_MD5, str(REFERENCE_SIZE), '342',
+                       '13918208', '30266', '13914112', 'APK Sig Block 42',
+                       'b0e988e4107f8f1f1bb5227c95fbd9d1'):
+            self.assertIn(needle, text)
+        wf = (ROOT / '.github' / 'workflows' / 'kotlin-exact.yml').read_text()
+        self.assertIn('verify_exact_apk.py', wf)
+        self.assertIn('Verified using v2 scheme (APK Signature Scheme v2): true', wf)
+        self.assertIn('a40da80a59d170caa950cf15c18c454d47a39b26989d8b640ecd745ba71bf5dc', wf)
+
     def test_script_defaults_reference_the_repo_relative_inputs(self):
         text = SCRIPT.read_text(encoding='utf-8')
         self.assertIn("classes2.dex", text)

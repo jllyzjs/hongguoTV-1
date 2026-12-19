@@ -62,8 +62,18 @@ jobs:
         run: |
           set -euo pipefail
           BT="$ANDROID_HOME/build-tools/36.0.0"
-          "$BT/apksigner" verify --verbose --print-certs \
-            outputs/hongguotv-kotlin-0.16.37-android5-qile.apk | head -20
+          APK=outputs/hongguotv-kotlin-0.16.37-android5-qile.apk
+          "$BT/apksigner" verify --verbose --print-certs "$APK" | tee outputs/verify.txt
+          grep -qx 'Verified using v1 scheme (JAR signing): true' outputs/verify.txt
+          grep -qx 'Verified using v2 scheme (APK Signature Scheme v2): true' outputs/verify.txt
+          grep -qx 'Verified using v3 scheme (APK Signature Scheme v3): true' outputs/verify.txt
+          grep -q 'certificate SHA-256 digest: a40da80a59d170caa950cf15c18c454d47a39b26989d8b640ecd745ba71bf5dc' outputs/verify.txt
+
+      - name: Assert the reference APK layout fingerprint
+        run: |
+          set -euo pipefail
+          python3 kotlin-tv/tools/exact/verify_exact_apk.py \
+            outputs/hongguotv-kotlin-0.16.37-android5-qile.apk
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
@@ -71,4 +81,5 @@ jobs:
           path: |
             outputs/hongguotv-kotlin-0.16.37-android5-qile.apk
             outputs/md5.txt
+            outputs/verify.txt
           if-no-files-found: error
