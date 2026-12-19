@@ -42,7 +42,27 @@ EXACT_DEX = os.environ.get('HGT_EXACT_DEX', os.path.join(HERE, 'classes2.dex'))
 # 参照包仅用于自检比对；CI 里不存在时脚本仍可独立产出结果
 REF = os.environ.get(
     'HGT_REF_APK', '/storage/emulated/0/Download/红果TV安卓5七乐版.apk')
-OUT = sys.argv[1] if len(sys.argv) > 1 else os.path.join('/tmp', 'exact_final.apk')
+OUT = os.path.join('/tmp', 'exact_final.apk')
+
+# 位置参数：rebuild_exact_apk.py [输入APK [输出APK]]
+#   两个参数：第 1 个是输入（构建产物），第 2 个是输出
+#   一个参数：视为输出路径（输入仍取 HGT_INPUT_APK 或默认构建产物）
+#   无参数：输入/输出都用默认值
+_args = [a for a in sys.argv[1:] if not a.startswith('-')]
+if len(_args) >= 2:
+    BLD = _args[0]
+    OUT = _args[1]
+elif len(_args) == 1:
+    OUT = _args[0]
+
+if os.path.normpath(OUT) == os.path.normpath(BLD):
+    sys.stderr.write('[error] 输出路径与输入 APK 相同，拒绝覆盖构建产物: %s\n' % OUT)
+    sys.exit(2)
+if os.path.isdir(OUT):
+    OUT = os.path.join(OUT, 'hongguotv-kotlin-0.16.37-android5-qile.apk')
+_out_dir = os.path.dirname(os.path.abspath(OUT))
+if _out_dir and not os.path.isdir(_out_dir):
+    os.makedirs(_out_dir, exist_ok=True)
 
 # 签名材料：AOSP testkey（仓库内为 base64，首次运行时解码到临时目录）
 KEY_CERT = os.environ.get('HGT_KEY_CERT', os.path.join('/tmp', 'hgt_exact_key',

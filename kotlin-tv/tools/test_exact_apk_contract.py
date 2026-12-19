@@ -6,6 +6,8 @@
 """
 import base64
 import hashlib
+import subprocess
+import sys
 import unittest
 import zlib
 from pathlib import Path
@@ -58,6 +60,24 @@ class ExactApkContractTest(unittest.TestCase):
                        "HONGGUOTV_VERSION_CODE: '58'",
                        "HONGGUOTV_VERSION_NAME: '0.16.37'", 'apksigner'):
             self.assertIn(needle, text)
+
+    def test_script_accepts_input_and_output_positional_args(self):
+        """CI 用 `script <构建产物> <输出>` 两个位置参数调用。
+
+        历史事故：脚本曾只把 argv[1] 当输出，导致 CI 里把构建产物当成输出覆盖，
+        真正的 outputs/xxx.apk 从未生成（md5 其实已经正确，却因文件不存在失败）。
+        """
+        text = SCRIPT.read_text(encoding='utf-8')
+        self.assertIn('len(_args) >= 2', text)
+        self.assertIn('BLD = _args[0]', text)
+        self.assertIn('OUT = _args[1]', text)
+        # 绝不覆盖输入：输出路径等于输入路径时必须报错退出
+        self.assertIn('拒绝覆盖构建产物', text)
+        proc = subprocess.run(
+            [sys.executable, str(SCRIPT), '/nonexistent/in.apk', '/nonexistent/in.apk'],
+            capture_output=True, text=True)
+        self.assertEqual(2, proc.returncode)
+        self.assertIn('拒绝覆盖构建产物', proc.stderr)
 
     def test_script_defaults_reference_the_repo_relative_inputs(self):
         text = SCRIPT.read_text(encoding='utf-8')
