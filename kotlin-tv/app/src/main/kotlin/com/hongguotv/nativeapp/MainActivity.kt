@@ -2552,7 +2552,6 @@ class MainActivity : Activity() {
                         if (it) lastNetworkSpeedText = null
                         updatePersistentProgress()
                     }
-                    toggle("显示网速", library.showNetworkSpeed) { library.showNetworkSpeed = it }
                     toggle("自动连播", library.autoNext) { library.autoNext = it }
                     toggle("跨季自动连播（需开启自动连播）", library.seasonAutoplay) { library.seasonAutoplay = it }
                     toggle("看完整部后自动接相关剧单下一部（需开启自动连播）", library.seriesAutoplay) { library.seriesAutoplay = it }
@@ -4870,9 +4869,8 @@ class MainActivity : Activity() {
 
     private fun updatePlaybackNetworkSpeed(now: Long) {
         val label = playbackSpeed ?: return
-        // The overlay owns the speed reading: it is part of the always-on TV readout, so it must not
-        // depend on the separate "显示网速" toggle that only drives the bottom menu line.
-        if (!library.showNetworkSpeed && !library.showPlaybackOverlay) {
+        // 播放信息显示（剧名/时间/进度/网速）是控制网速读数的唯一开关，底部菜单行与角标共用同一个读数。
+        if (!library.showPlaybackOverlay) {
             if (lastNetworkSpeedText != null) {
                 lastNetworkSpeedText = null
                 networkSpeed.reset()
@@ -4921,7 +4919,7 @@ class MainActivity : Activity() {
         // Bottom-left corner: `01:30 / 05:00`, never a percentage.
         val progressText = PlaybackOverlayText.progress(position, duration)
         if (progress != null && progress.text != progressText) progress.text = progressText
-        // Bottom-right corner: the live speed, independent of the bottom-menu "显示网速" toggle.
+        // Bottom-right corner: the live speed, shown whenever 播放信息显示 is on.
         val speedText = lastNetworkSpeedText.orEmpty()
         if (speed != null && speed.text != speedText) speed.text = speedText
         // Top-left corner: the short series/episode name.
@@ -4991,7 +4989,7 @@ class MainActivity : Activity() {
                 duration = duration,
                 quality = quality,
                 speed = PlaybackSpeed.label(p.playbackParameters.speed),
-                networkSpeed = lastNetworkSpeedText.takeIf { library.showNetworkSpeed },
+                networkSpeed = lastNetworkSpeedText.takeIf { library.showPlaybackOverlay },
                 sleep = if (sleepTimer.active) "定时 ${sleepTimer.label()}" else null,
             )
         progressBar.progress =
@@ -5364,7 +5362,6 @@ class MainActivity : Activity() {
             "播放信息",
             "自动降低清晰度 ${if (library.autoQualityDowngrade) "开启" else "关闭"}",
             "播放方向 ${if (library.portraitPlayback) "竖屏" else "横屏"}",
-            "显示网速 ${if (library.showNetworkSpeed) "开启" else "关闭"}",
             "播放信息显示 ${if (library.showPlaybackOverlay) "开启" else "关闭"}",
         ), anchor, { choice ->
             main.post {
@@ -5384,11 +5381,6 @@ class MainActivity : Activity() {
                         applyPlaybackOrientation()
                     }
                     12 -> {
-                        library.showNetworkSpeed = !library.showNetworkSpeed
-                        updatePlaybackNetworkSpeed(android.os.SystemClock.elapsedRealtime())
-                        showPlaybackSettings(anchor)
-                    }
-                    13 -> {
                         library.showPlaybackOverlay = !library.showPlaybackOverlay
                         if (library.showPlaybackOverlay) lastNetworkSpeedText = null
                         refreshPlaybackOverlayText()

@@ -748,7 +748,7 @@ class PlaybackQueueTest {
     }
 
     @Test
-    fun playbackNetworkSpeedCanBeToggledWithoutLeavingThePlayer() = fixture(attachWindow = true) { activity, fake, library, _ ->
+    fun playbackInfoOverlayCanBeToggledWithoutLeavingThePlayer() = fixture(attachWindow = true) { activity, fake, library, _ ->
         val badge = TextView(activity).apply { visibility = View.GONE }
         set(activity, "playbackSpeed", badge)
         press(activity, KeyEvent.KEYCODE_MENU)
@@ -756,21 +756,18 @@ class PlaybackQueueTest {
         val settings = controls.findViewWithTag<View>("playback-settings")
         assertTrue(settings.isAttachedToWindow)
         settings.performClick()
-
         fun toggle(): View =
             org.robolectric.shadows.ShadowDialog.getLatestDialog().window!!.decorView.findViewWithTag("choice-12")
-
-        // The corner badge owns the reading, so the bottom-menu switch is only about the menu line.
-        assertFalse(library.showNetworkSpeed)
-        assertEquals("显示网速 关闭", toggle().contentDescription)
+        // 「播放信息显示」是控制网速读数的唯一开关（单独的「显示网速」条目已删除），默认开启。
+        assertTrue(library.showPlaybackOverlay)
+        assertEquals("播放信息显示 开启", toggle().contentDescription)
         assertTrue(toggle().performClick())
         ShadowLooper.idleMainLooper()
-        assertTrue(library.showNetworkSpeed)
-
-        assertEquals("显示网速 开启", toggle().contentDescription)
+        assertFalse(library.showPlaybackOverlay)
+        assertEquals("播放信息显示 关闭", toggle().contentDescription)
         assertTrue(toggle().performClick())
         ShadowLooper.idleMainLooper()
-        assertFalse(library.showNetworkSpeed)
+        assertTrue(library.showPlaybackOverlay)
         assertTrue(fake.playing)
         org.robolectric.shadows.ShadowDialog.getLatestDialog().dismiss()
     }

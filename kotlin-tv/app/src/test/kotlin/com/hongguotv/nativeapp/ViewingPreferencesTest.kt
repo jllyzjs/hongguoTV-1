@@ -29,10 +29,13 @@ class ViewingPreferencesTest {
         assertFalse(ViewingPreferences.decode(mapOf("portraitPlayback" to "true")).portraitPlayback)
     }
 
-    @Test fun networkSpeedIsOptInAndRequiresABooleanChoice() {
-        assertFalse(ViewingPreferences.decode(emptyMap<String, Any>()).showNetworkSpeed)
-        assertTrue(ViewingPreferences.decode(mapOf("showNetworkSpeed" to true)).showNetworkSpeed)
-        assertFalse(ViewingPreferences.decode(mapOf("showNetworkSpeed" to "true")).showNetworkSpeed)
+    @Test fun playbackInfoOverlayOwnsTheSpeedReadingAndLegacyKeysAreIgnored() {
+        // 「播放信息显示」是控制网速读数的唯一开关，默认开启。
+        assertTrue(ViewingPreferences.decode(emptyMap<String, Any>()).showPlaybackOverlay)
+        assertFalse(ViewingPreferences.decode(mapOf("showPlaybackOverlay" to false)).showPlaybackOverlay)
+        // 旧版本存下的 showNetworkSpeed 键已废弃，读到时必须安全忽略，不得影响启动。
+        assertTrue(ViewingPreferences.decode(mapOf("showNetworkSpeed" to false)).showPlaybackOverlay)
+        assertTrue(ViewingPreferences.decode(mapOf("showNetworkSpeed" to "true")).showPlaybackOverlay)
     }
     @Test fun oldInstallKeepsHomeAndAutoplay() {
         val p = ViewingPreferences.decode(emptyMap<String, Any>())

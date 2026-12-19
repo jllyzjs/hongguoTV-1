@@ -83,12 +83,6 @@ class Library(context: Context) {
             viewing = viewing.copy(autoQualityDowngrade = value)
             put("autoQualityDowngrade", value)
         }
-    var showNetworkSpeed: Boolean
-        get() = viewing.showNetworkSpeed
-        set(value) {
-            viewing = viewing.copy(showNetworkSpeed = value)
-            put("showNetworkSpeed", value)
-        }
     /** TV default: the short overlay line stays on screen while the episode plays. */
     var showPlaybackOverlay: Boolean
         get() = viewing.showPlaybackOverlay
