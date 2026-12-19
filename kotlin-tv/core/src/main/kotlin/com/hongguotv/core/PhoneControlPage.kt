@@ -102,7 +102,7 @@ function renderFilters(){
  });
 }
 
-var coverQueue=[],coverActive=false,coverObserver=null,coverEpoch=0;
+var coverQueue=[],coverActive=false,coverObserver=null,coverEpoch=0,coverMaxTries=3;
 function nextCover(){
  if(coverActive||!coverQueue.length||stopped)return;
  if(busy||commandBusy){setTimeout(nextCover,150);return}
@@ -119,8 +119,15 @@ function nextCover(){
  }).catch(function(){if(job.epoch===coverEpoch)coverRetry(job)}).then(function(){coverActive=false;setTimeout(nextCover,120)});
 }
 function coverRetry(job){
+ if(job.epoch!==coverEpoch||!document.documentElement.contains(job.poster))return;
+ job.tries=(job.tries||0)+1;
+ if(job.tries<=coverMaxTries){
+  job.poster.textContent='加载封面…';
+  setTimeout(function(){if(job.epoch===coverEpoch)coverQueue.push(job);nextCover()},600*job.tries);
+  return;
+ }
  job.poster.textContent='';var retry=document.createElement('button');retry.textContent='重试封面';
- retry.onclick=function(){job.poster.textContent='加载封面…';coverQueue.push(job);nextCover()};job.poster.appendChild(retry);
+ retry.onclick=function(){job.tries=0;job.poster.textContent='加载封面…';coverQueue.push(job);nextCover()};job.poster.appendChild(retry);
 }
 function queueCover(item,poster){
  var job={item:item,poster:poster,epoch:coverEpoch};poster.textContent='加载封面…';

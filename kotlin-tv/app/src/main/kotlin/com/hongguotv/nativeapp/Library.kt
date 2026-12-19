@@ -89,6 +89,13 @@ class Library(context: Context) {
             viewing = viewing.copy(showNetworkSpeed = value)
             put("showNetworkSpeed", value)
         }
+    /** TV default: the short overlay line stays on screen while the episode plays. */
+    var showPlaybackOverlay: Boolean
+        get() = viewing.showPlaybackOverlay
+        set(value) {
+            viewing = viewing.copy(showPlaybackOverlay = value)
+            put("showPlaybackOverlay", value)
+        }
     var portraitPlayback: Boolean
         get() = viewing.portraitPlayback
         set(value) {

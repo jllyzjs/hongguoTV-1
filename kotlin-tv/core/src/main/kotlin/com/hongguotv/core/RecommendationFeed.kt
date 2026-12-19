@@ -523,7 +523,7 @@ class RecommendationFeed(
                             Series(
                                 id,
                                 title,
-                                cleanUrl(row.str("series_cover").ifBlank { row.str("cover") }),
+                                normalizeCoverUrl(row.str("series_cover").ifBlank { row.str("cover") }),
                                 row.str("series_intro").ifBlank { row.str("video_desc") },
                                 row.optInt("episode_cnt")
                                     .takeIf { it > 0 }

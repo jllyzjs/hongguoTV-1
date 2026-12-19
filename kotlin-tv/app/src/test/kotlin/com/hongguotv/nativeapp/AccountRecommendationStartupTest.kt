@@ -17,7 +17,6 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.LooperMode
 import org.robolectric.shadows.ShadowLooper
-
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [26], qualifiers = "w960dp-h540dp-land-mdpi")
 @LooperMode(LooperMode.Mode.PAUSED)
@@ -71,11 +70,10 @@ class AccountRecommendationStartupTest {
             assertNotNull(scrollParent(resumeCard))
             assertSame("Resume and popular shelves scroll together", scrollParent(resumeCard), scrollParent(hotCard))
 
-            assertTrue(texts(decor).contains("接着上次的故事"))
-            val independentResume = home.findViewWithTag<View>("home:spotlight:play")
-            assertNotNull(independentResume)
-            assertSame("Independent resume section must scroll with the shelves", scrollParent(hotCard), scrollParent(independentResume))
-            assertTrue(independentResume.hasFocus())
+            assertTrue(texts(decor).contains("接着上次的故事") == false)
+            assertNull("The spotlight banner is removed from the TV home", home.findViewWithTag<View>("home:spotlight:play"))
+            assertSame("Resume shelf must scroll with the shelves", scrollParent(hotCard), scrollParent(resumeCard))
+            assertTrue("Resume card is the first focusable shelf entry", resumeCard.hasFocus())
             assertTrue(texts(decor).contains("随心看"))
             assertFalse(texts(decor).any { it.contains("今晚") || it == "随心看  ›" })
             assertTrue(texts(decor).contains("我的"))

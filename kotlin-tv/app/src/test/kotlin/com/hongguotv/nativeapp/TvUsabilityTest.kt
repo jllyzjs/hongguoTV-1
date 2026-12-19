@@ -1,5 +1,6 @@
 package com.hongguotv.nativeapp
 
+import android.app.AlertDialog
 import android.view.View
 import android.view.ViewGroup
 import android.widget.TextView
@@ -17,7 +18,6 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.LooperMode
 import org.robolectric.shadows.ShadowDialog
 import org.robolectric.shadows.ShadowLooper
-
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [26], qualifiers = "w960dp-h540dp-land-mdpi")
 @LooperMode(LooperMode.Mode.PAUSED)
@@ -32,6 +32,74 @@ class TvUsabilityTest {
     private fun texts(view: View): List<TextView> =
         if (view is ViewGroup) (0 until view.childCount).flatMap { texts(view.getChildAt(it)) }
         else if (view is TextView) listOf(view) else emptyList()
+
+    @Test
+    fun homeResumeShelfLongPressOffersDeletingTheWatchRecord() {
+        val controller = Robolectric.buildActivity(MainActivity::class.java).create().visible()
+        val activity = controller.get()
+        try {
+            val library = get(activity, "library") as Library
+            (get(library, "loader") as ExecutorService).submit {}.get(5, TimeUnit.SECONDS)
+            val series = Series("resume-1", "接着看测试剧", badge = "全30集")
+            // 注入一条本机观看记录，让首页「接着看」能出现这张卡。
+            Library::class
+                .java
+                .getDeclaredField("index")
+                .apply { isAccessible = true }
+                .set(
+                    library,
+                    LibraryIndex(
+                        BackupData(
+                            listOf(series),
+                            listOf(BackupProgress(series, "ep-1", 0, 5_000, 60_000, false, 1_000)),
+                            emptySet(),
+                            emptyList(),
+                            BackupSettings(),
+                        )
+                    ),
+                )
+            assertNotNull("注入后本机应有观看记录", library.progress(series.id))
+
+            val anchor = View(activity)
+            val quickActions =
+                MainActivity::class
+                    .java
+                    .getDeclaredMethod("quickActions", Series::class.java, View::class.java)
+                    .apply { isAccessible = true }
+            quickActions.invoke(activity, series, anchor)
+            ShadowLooper.idleMainLooper()
+
+            val dialog = ShadowDialog.getLatestDialog()
+            assertNotNull("长按应弹出操作菜单", dialog)
+            val labels = texts(dialog.window!!.decorView).map { it.text.toString() }
+            assertTrue(
+                "首页「接着看」长按必须能删除观看记录，实际菜单=$labels",
+                labels.any { it.contains("删除观看记录") },
+            )
+
+            // 直接按菜单项文本点选，避免把标题等文本算进索引。
+            val options =
+                (0 until 20).mapNotNull { dialog.window!!.decorView.findViewWithTag<View>("choice-$it") }
+            // choice-* 挂在行容器上，文本在其子 TextView 中，用 contentDescription 匹配最稳。
+            val option =
+                options.firstOrNull { it.contentDescription?.toString()?.contains("删除观看记录") == true }
+            assertNotNull(
+                "删除观看记录菜单项应可点击，实际选项=${options.map { it.contentDescription }}",
+                option,
+            )
+            option!!.performClick()
+            ShadowLooper.idleMainLooper()
+            val confirm = ShadowDialog.getLatestDialog()
+            assertTrue("删除前应弹出确认框", confirm is AlertDialog)
+            val ok = (confirm as AlertDialog).getButton(AlertDialog.BUTTON_POSITIVE)
+            assertEquals("确认", ok.text.toString())
+            ok.performClick()
+            ShadowLooper.idleMainLooper()
+            assertNull("确认后观看记录应被删除", library.progress(series.id))
+        } finally {
+            controller.destroy()
+        }
+    }
 
     @Test
     fun historySelectionSupportsSelectAllClearAndDeletingOnlyCheckedRows() {
@@ -307,13 +375,15 @@ class TvUsabilityTest {
             }
             val automaticQuality = rows.single { it.text == "自动降低清晰度" }.parent as View
             assertTrue(automaticQuality.isFocusable)
+            assertFalse("自动降低清晰度 defaults off", library.autoQualityDowngrade)
+            automaticQuality.performClick()
             assertTrue(library.autoQualityDowngrade)
+            assertEquals("自动降低清晰度，开启，按确定切换", automaticQuality.contentDescription)
             automaticQuality.performClick()
             assertFalse(library.autoQualityDowngrade)
-            assertEquals("自动降低清晰度，关闭，按确定切换", automaticQuality.contentDescription)
-            val decoding = rows.single { it.text == "解码方式  ·  硬解优先（自动回退）" }
+            val decoding = rows.single { it.text == "解码方式  ·  尝试兼容硬解（HEVC）" }
             assertTrue(decoding.isFocusable)
-            assertEquals(VideoDecoderMode.AUTOMATIC, library.videoDecoderMode)
+            assertEquals(VideoDecoderMode.COMPATIBLE_HARDWARE, library.videoDecoderMode)
             decoding.performClick()
             ShadowDialog.getLatestDialog().window!!.decorView.findViewWithTag<View>("choice-2").performClick()
             assertEquals(VideoDecoderMode.SOFTWARE_ONLY, library.videoDecoderMode)
@@ -352,6 +422,7 @@ class TvUsabilityTest {
             findSwitches(root)
             val preview = switches.single()
             val previous = library.homeAutoplay
+            assertFalse("随心看自动播放 defaults off", previous)
             (preview.parent as View).performClick()
             assertEquals(!previous, library.homeAutoplay)
             assertEquals(!previous, preview.isChecked)

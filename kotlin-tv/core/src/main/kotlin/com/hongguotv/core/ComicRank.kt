@@ -83,7 +83,7 @@ internal object ComicRank {
                             Series(
                                 id,
                                 row.str("title"),
-                                cleanUrl(row.str("cover")),
+                                normalizeCoverUrl(row.str("cover")),
                                 row.str("description"),
                                 if (count > 0) "全 $count 集" else row.str("heatText"),
                                 (0 until minOf(tags.length(), 5)).joinToString(" · ") {

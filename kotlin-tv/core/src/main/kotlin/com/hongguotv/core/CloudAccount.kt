@@ -208,7 +208,7 @@ class CloudAccountClient(private val http: OkHttpClient) {
                     Series(
                         row.str("book_id"),
                         row.str("book_name"),
-                        cleanUrl(row.str("thumb_url")),
+                        normalizeCoverUrl(row.str("thumb_url")),
                         row.str("abstract"),
                         episodeBadge(row),
                     )
@@ -413,7 +413,7 @@ class CloudAccountClient(private val http: OkHttpClient) {
                         Series(
                             id,
                             title,
-                            cleanUrl(cover),
+                            normalizeCoverUrl(cover),
                             row.str("series_intro")
                                 .ifBlank { video.str("video_desc") }
                                 .ifBlank { row.str("abstract") },
@@ -480,7 +480,7 @@ class CloudAccountClient(private val http: OkHttpClient) {
                             Series(
                                 id,
                                 title,
-                                cleanUrl(cover),
+                                normalizeCoverUrl(cover),
                                 video
                                     .str("video_desc")
                                     .ifBlank { row.str("abstract") }

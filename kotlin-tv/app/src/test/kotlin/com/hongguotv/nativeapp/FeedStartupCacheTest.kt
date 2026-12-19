@@ -11,12 +11,14 @@ import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
-
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [26])
 class FeedStartupCacheTest {
     @org.junit.Before
     fun installAvcDecoderForMediaFixtures() {
+        // 探测结论缓存在进程内静态保存，会从上个测试类带进来（同一个 JVM 里跑全量时
+        // 会让「这个尺寸能不能解」沿用别人的答案），这里每次先清空，保证结论只由本测试决定。
+        CodecCapabilities.resetProbeCacheForTest()
         val capabilities = android.media.MediaCodecInfo.CodecCapabilities.createFromProfileLevel(
             "video/avc", android.media.MediaCodecInfo.CodecProfileLevel.AVCProfileHigh,
             android.media.MediaCodecInfo.CodecProfileLevel.AVCLevel51,

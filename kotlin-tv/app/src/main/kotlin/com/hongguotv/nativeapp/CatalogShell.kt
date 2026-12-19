@@ -9,7 +9,6 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ImageView
 import android.widget.ScrollView
-import android.widget.Space
 import android.widget.TextView
 
 internal interface HandlesHorizontalKeys
@@ -42,8 +41,9 @@ internal class CatalogShell(context: Context, private val phone: (View) -> Unit 
             isFocusable = false
             (drawable as? android.graphics.drawable.BitmapDrawable)?.isFilterBitmap = false
         }, LayoutParams(-1, dp(if (compact) 40 else 56)).apply { bottomMargin = dp(if (compact) 12 else 24) })
+        // Every destination stays in one uninterrupted column: an expanding spacer used to push
+        // 扫码/设置 to the bottom, which read as a detached second group instead of one menu.
         destinations.forEach { (index, label) ->
-            if (index == 9) rail.addView(Space(context), LayoutParams(1, 0, 1f))
             val button = TextView(context).apply {
                 id = View.generateViewId()
                 text = label

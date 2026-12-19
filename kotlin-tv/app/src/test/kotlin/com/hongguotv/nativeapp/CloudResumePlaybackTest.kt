@@ -18,7 +18,6 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import org.robolectric.annotation.LooperMode
 import org.robolectric.shadows.ShadowLooper
-
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [26], qualifiers = "w960dp-h540dp-land-mdpi")
 @LooperMode(LooperMode.Mode.PAUSED)
@@ -119,7 +118,6 @@ class CloudResumePlaybackTest {
             assertEquals("detail", get(activity, "screen"))
             assertEquals(false, get(activity, "homePlayback"))
         }
-
 
     @Test
     fun phonePushBackOpensCurrentDetailDuringLoadingAndWithEitherHudState() {

@@ -29,6 +29,12 @@ class ArtworkCache(private val directory: File) {
             }
             .getOrNull()
 
+    /** 删除某条 URL 的缓存：文件损坏导致解码失败时用它清掉坏数据，避免永久空白。 */
+    @Synchronized
+    fun remove(url: String) {
+        runCatching { file(url).delete() }
+    }
+
     @Synchronized
     fun put(url: String, bytes: ByteArray) {
         if (bytes.size > 4 * 1024 * 1024) return

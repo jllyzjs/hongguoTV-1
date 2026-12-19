@@ -34,7 +34,7 @@ internal class HomeFeedScreen(
     private val autoNext: Boolean = true,
     private val restoreProgress: (String) -> WatchProgress? = { null },
     private val saveProgress: (WatchProgress, Int, Boolean) -> Unit = { _, _, _ -> },
-    private val decoderMode: (String) -> VideoDecoderMode = { VideoDecoderMode.AUTOMATIC },
+    private val decoderMode: (String) -> VideoDecoderMode = { DEFAULT_VIDEO_DECODER_MODE },
     private val autoQualityDowngrade: Boolean = true,
 ) : LinearLayout(activity), Closeable {
     private val main = Handler(Looper.getMainLooper())

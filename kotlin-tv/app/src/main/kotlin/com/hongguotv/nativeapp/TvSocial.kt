@@ -30,6 +30,11 @@ class TvSocial(
         const val DEFAULT_OPACITY = 85
         const val DEFAULT_STROKE_DP = 2
         const val DEFAULT_LINE_HEIGHT_TENTHS = 16
+        /**
+         * One row by default. "自动" (0) lets the lanes fill the whole display region, which on a TV
+         * buries the picture under a wall of text; viewers who want more can raise it up to [MAX_LANES].
+         */
+        const val DEFAULT_LANES = 1
         const val MAX_LANES = 12
     }
 
@@ -267,7 +272,7 @@ class TvSocial(
             { "显示区域：${it.label}" }) {
             prefs.edit().putString("area", it.preference).apply()
         }
-        numberOption("lanes", 0, 0..MAX_LANES, { "行数上限：${if (it > 0) "$it 行" else "自动"}" })
+        numberOption("lanes", DEFAULT_LANES, 0..MAX_LANES, { "行数上限：${if (it > 0) "$it 行" else "自动"}" })
         cycle(DanmakuDensity.entries, { DanmakuDensity.fromPreference(prefs.getString("density", null)) },
             { "密度：${it.label}" }) {
             prefs.edit().putString("density", it.preference).apply()
@@ -563,7 +568,9 @@ class TvSocial(
             )
             firstBaseline = region.topPx - metrics.top + strokePx / 2f
             travelMs = prefs.getInt("travel", DEFAULT_TRAVEL_MS).coerceIn(1000, 30000)
-            val configured = prefs.getInt("lanes", 0)
+            // One row unless the viewer raises it: "自动" (0) would fill the whole display
+            // region and bury the picture under a wall of text on a TV.
+            val configured = prefs.getInt("lanes", DEFAULT_LANES)
             val maxRows = if (configured > 0) minOf(configured, MAX_LANES) else MAX_LANES
             val lanes = region.laneCount(textHeightPx, lineHeightPx, maxRows)
             scheduled = DanmakuLayout.assign(

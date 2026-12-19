@@ -33,6 +33,17 @@ object CodecCapabilities {
             .putStringSet("failures", lessons.keys()).apply()
     }
 
+    /**
+     * 清空进程内的解码判定状态。探测结论缓存和运行时失败记录都是静态单例，
+     * 在同一个 SDK 配置下的测试类之间会互相残留，让「这个尺寸/这一集能不能解」
+     * 沿用别人的结论；生产环境不需要调用，仅测试隔离用。
+     */
+    @androidx.annotation.VisibleForTesting
+    internal fun resetProbeCacheForTest() {
+        synchronized(verdicts) { verdicts.clear() }
+        lessons.reset()
+    }
+
     fun mime(codec: String): String? =
         when (codec.lowercase()) {
             "h264",

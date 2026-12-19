@@ -96,7 +96,7 @@ internal class PublicFeedBackend(
     private val playbackSession: PlaybackDeviceSession = PlaybackDeviceSession.shared,
     private val recentSources: PlaybackSourceCache = PlaybackSourceCache(),
     private val safety: PlaybackSafetyPolicy = PlaybackSafetyPolicy(),
-    private val decoderMode: (String) -> VideoDecoderMode = { VideoDecoderMode.AUTOMATIC },
+    private val decoderMode: (String) -> VideoDecoderMode = { DEFAULT_VIDEO_DECODER_MODE },
     private val qualityRecovery: PlaybackQualityRecovery = PlaybackQualityRecovery(),
     private val autoQualityDowngrade: Boolean = true,
 ) : FeedBackend {
@@ -442,7 +442,7 @@ internal class Media3TrialPlayback(
     private val speed: Float = 1f,
     private val frame: VideoFrameMode = VideoFrameMode.FIT,
     private val decoderRecovery: PlaybackDecoderRecovery = PlaybackDecoderRecovery(),
-    private val videoDecoderMode: () -> VideoDecoderMode = { VideoDecoderMode.AUTOMATIC },
+    private val videoDecoderMode: () -> VideoDecoderMode = { DEFAULT_VIDEO_DECODER_MODE },
 ) : TrialPlayback {
     private var currentIndex = 0
     private var preloading = false

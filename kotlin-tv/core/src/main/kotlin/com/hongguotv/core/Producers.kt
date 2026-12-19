@@ -22,7 +22,7 @@ object Producers {
             val count = row.optInt("total_chapter_num", row.optInt("chapter_number", row.optInt("final_chapter_number")))
             id to ProducerCredit(
                 Producer(media.takeIf { it.matches(Regex("[1-9][0-9]{0,29}")) }.orEmpty(), name),
-                Series(id, row.str("book_name"), cleanUrl(row.str("thumb_url")), row.str("abstract"),
+                Series(id, row.str("book_name"), normalizeCoverUrl(row.str("thumb_url")), row.str("abstract"),
                     if (count > 0) "全 $count 集" else ""),
             )
         }.toMap()

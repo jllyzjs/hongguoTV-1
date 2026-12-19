@@ -31,7 +31,6 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.LooperMode
 import org.robolectric.shadows.ShadowLooper
-
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [26], qualifiers = "w960dp-h540dp-land-mdpi")
 @LooperMode(LooperMode.Mode.PAUSED)
@@ -247,7 +246,7 @@ class PlaybackQueueTest {
         fixture { activity, fake, library, _ ->
             val hud = LinearLayout(activity).apply { visibility = android.view.View.GONE }
             val controls = LinearLayout(activity)
-            val clock = android.widget.TextClock(activity)
+            val clock = TextView(activity)
             set(activity, "hud", hud)
             set(activity, "controls", controls)
             set(activity, "playbackText", TextView(activity))
@@ -264,14 +263,15 @@ class PlaybackQueueTest {
             assertEquals(quality.id, controls.findViewWithTag<View>("speed").nextFocusRightId)
             assertEquals(controls.findViewWithTag<View>("danmaku").id, quality.nextFocusRightId)
             assertEquals(before, fake.player.playWhenReady)
+            // The clock is one of the four always-on corners, so closing the menu keeps it up.
             invoke(activity, "hidePlaybackOverlay")
-            assertEquals(android.view.View.GONE, clock.visibility)
-            library.clockMode = 2
-            invoke(activity, "updateClock")
             assertEquals(android.view.View.VISIBLE, clock.visibility)
             library.clockMode = 0
             invoke(activity, "updateClock")
             assertEquals(android.view.View.GONE, clock.visibility)
+            library.clockMode = 2
+            invoke(activity, "updateClock")
+            assertEquals(android.view.View.VISIBLE, clock.visibility)
         }
 
     @Test
@@ -369,6 +369,8 @@ class PlaybackQueueTest {
     @Test
     fun overloadedSoftwareDecoderResumesTheSameEpisodeAtALowerQuality() = fixture { activity, fake, library, opened ->
         val requests = blockDuplicateMetadataRequests(activity)
+        // 自动降低清晰度 is opt-in, so these recovery paths must enable it explicitly.
+        library.autoQualityDowngrade = true
         library.maxQuality = 1080
         val lower = requireNotNull(opened.rendition).copy(width = null, height = null)
         val higher = lower.copy(quality = 1080)
@@ -402,6 +404,7 @@ class PlaybackQueueTest {
     @Test
     fun overloaded720PSoftwareDecoderCanStillReduceWorkInsteadOfRemainingStuck() = fixture { activity, fake, library, opened ->
         val requests = blockDuplicateMetadataRequests(activity)
+        library.autoQualityDowngrade = true
         library.maxQuality = 1080
         library.playbackSpeed = 2f
         val current = requireNotNull(opened.rendition).copy(codec = "h265", width = null, height = null)
@@ -747,7 +750,7 @@ class PlaybackQueueTest {
     @Test
     fun playbackNetworkSpeedCanBeToggledWithoutLeavingThePlayer() = fixture(attachWindow = true) { activity, fake, library, _ ->
         val badge = TextView(activity).apply { visibility = View.GONE }
-        set(activity, "playbackNetworkSpeed", badge)
+        set(activity, "playbackSpeed", badge)
         press(activity, KeyEvent.KEYCODE_MENU)
         val controls = get(activity, "controls") as LinearLayout
         val settings = controls.findViewWithTag<View>("playback-settings")
@@ -757,19 +760,17 @@ class PlaybackQueueTest {
         fun toggle(): View =
             org.robolectric.shadows.ShadowDialog.getLatestDialog().window!!.decorView.findViewWithTag("choice-12")
 
+        // The corner badge owns the reading, so the bottom-menu switch is only about the menu line.
         assertFalse(library.showNetworkSpeed)
         assertEquals("显示网速 关闭", toggle().contentDescription)
         assertTrue(toggle().performClick())
         ShadowLooper.idleMainLooper()
         assertTrue(library.showNetworkSpeed)
-        assertEquals(View.VISIBLE, badge.visibility)
-        assertEquals("网速 —", badge.text.toString())
 
         assertEquals("显示网速 开启", toggle().contentDescription)
         assertTrue(toggle().performClick())
         ShadowLooper.idleMainLooper()
         assertFalse(library.showNetworkSpeed)
-        assertEquals(View.GONE, badge.visibility)
         assertTrue(fake.playing)
         org.robolectric.shadows.ShadowDialog.getLatestDialog().dismiss()
     }
@@ -936,8 +937,11 @@ class PlaybackQueueTest {
         }
         val titles = labels(dialog.window!!.decorView)
         val decoder = dialog.window!!.decorView.findViewWithTag<View>("choice-1")
-        assertEquals("解码方式 硬解优先（自动回退）", decoder.contentDescription)
-        assertTrue(titles.contains("自动降低清晰度 开启"))
+        // 解码方式默认值已改为「尝试兼容硬解（HEVC）」：片源普遍把 HEVC 标成 Main@L6.2，
+        // 严格按标注走会让很多本可硬解的设备退回软解。
+        assertEquals("解码方式 尝试兼容硬解（HEVC）", decoder.contentDescription)
+        // 自动降低清晰度 defaults off, so the switch must read 关闭 until the user turns it on.
+        assertTrue(titles.contains("自动降低清晰度 关闭"))
         assertTrue(titles.any { it.startsWith("画面旋转") })
         assertTrue(titles.any { it.startsWith("常驻播放进度") })
         dialog.dismiss()
@@ -1259,6 +1263,8 @@ class PlaybackQueueTest {
     }
 
     @Test fun changingAutomaticQualityInvalidatesQueuedLowerQualityAndPersistsChoice() = fixture { activity, fake, library, opened ->
+        // 自动降低清晰度 now defaults off, so turn it on first to make the switch meaningful.
+        library.autoQualityDowngrade = true
         invoke(activity, "queuePreparedEpisode", "102:${library.maxQuality}")
         assertEquals(2, fake.items.size)
         val recent = get(activity, "recentPlaybackSources") as PlaybackSourceCache

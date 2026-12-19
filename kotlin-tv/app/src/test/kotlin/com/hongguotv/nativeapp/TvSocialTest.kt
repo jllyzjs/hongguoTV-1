@@ -14,7 +14,6 @@ import org.robolectric.*
 import org.robolectric.annotation.*
 import org.robolectric.shadows.ShadowDialog
 import org.robolectric.shadows.ShadowLooper
-
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [26], qualifiers = "w960dp-h540dp-land-mdpi")
 @LooperMode(LooperMode.Mode.PAUSED)
@@ -165,6 +164,44 @@ class TvSocialTest {
             density.performClick()
             assertEquals(listOf(0L, 1000L, 2000L, 3000L), scheduled().map { it.startMs })
             assertEquals(2, activity.getSharedPreferences("social", 0).getInt("lanes", 0))
+        } finally {
+            social.destroy()
+            controller.pause().stop().destroy()
+        }
+    }
+
+    @Test
+    fun freshInstallKeepsDanmakuOnOneRowUntilTheViewerRaisesTheLimit() {
+        val controller = Robolectric.buildActivity(Activity::class.java).setup()
+        val activity = controller.get()
+        val social = TvSocial(activity, { null }, { null })
+        val root = FrameLayout(activity)
+        val anchor = Button(activity)
+        root.addView(anchor)
+        activity.setContentView(root)
+        try {
+            // No "lanes" preference written: this is what a clean install looks like.
+            val prefs = activity.getSharedPreferences("social", 0)
+            assertFalse(prefs.contains("lanes"))
+            social.attach(root)
+            val overlay = root.getChildAt(1)
+            val rows = (1..30).map { index ->
+                JSONObject().put("id", "id$index").put("text", "测试弹幕 $index").put("timeMS", 0L)
+            }
+            overlay.javaClass.getDeclaredMethod("setRows", List::class.java)
+                .apply { isAccessible = true }.invoke(overlay, rows)
+            val field = overlay.javaClass.getDeclaredField("scheduled").apply { isAccessible = true }
+            @Suppress("UNCHECKED_CAST")
+            fun scheduled() = field.get(overlay) as List<ScheduledDanmaku>
+            overlay.layout(0, 0, 960, 540)
+            // A wall of text over the picture is the bug being pinned: only lane 0 may be used.
+            assertEquals(setOf(0), scheduled().map { it.lane }.toSet())
+            assertTrue(scheduled().size < rows.size)
+            // The dialog must show the same default the overlay actually uses.
+            social.settings(anchor)
+            val rows1 = views(ShadowDialog.getLatestDialog().window!!.decorView)
+                .single { it.text.toString().startsWith("行数上限：") }
+            assertEquals("行数上限：1 行", rows1.text.toString())
         } finally {
             social.destroy()
             controller.pause().stop().destroy()

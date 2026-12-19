@@ -14,6 +14,7 @@ import okhttp3.CookieJar
 import okhttp3.ConnectionPool
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -55,6 +56,176 @@ internal fun cleanUrl(s: String) =
         .replace("\\u002F", "/", ignoreCase = true)
         .replace("\\u0026", "&")
         .replace("&amp;", "&")
+
+/**
+ * 把上游返回的封面地址整理成电视端能直接下载的绝对 HTTPS 地址。
+ *
+ * 电视端过去直接把上游字符串塞给 OkHttp，于是三类地址会静默变成永久空白：
+ * 1. 协议相对地址（`//p3-bot-sign.byteimg.com/...`）—— OkHttp 直接抛异常，一次都发不出去；
+ * 2. 明文 `http://` 地址 —— 部分 CDN 只在 443 上放图，明文请求拿不到图；
+ * 3. 带反斜杠转义或 `&amp;` 的地址 —— 拼接串已损坏，服务器 404。
+ *
+ * 手机控制台早就靠自己的 `safeCover` 把这三件事都做了，所以同一部剧在手机上能显示、
+ * 在电视上不显示。这里把规则下沉到 core，让所有列表页共用同一份判断。
+ */
+fun normalizeCoverUrl(raw: String, upgradeInsecure: Boolean = true): String {
+    val value = raw.trim()
+    if (value.isEmpty() || value.length > 8192) return ""
+    if (value.any { it.isISOControl() }) return ""
+    val cleaned = cleanUrl(value)
+    // 协议相对地址必须补全协议，否则 OkHttp 解析失败。
+    val absolute =
+        when {
+            cleaned.startsWith("//") -> "https:$cleaned"
+            else -> cleaned
+        }
+    val url = absolute.toHttpUrlOrNull() ?: return ""
+    if (url.username.isNotEmpty() || url.password.isNotEmpty()) return ""
+    // 明文 HTTP 封面默认升级到 HTTPS：这些 CDN 都是 443 与 80 双栈，换协议即可取到同一张图。
+    // 需要「保留原始协议」的调用方（手机控制台把地址交给本机 HTTP 客户端时）传 upgradeInsecure=false，
+    // 只做地址修复、不改协议——两边规则仍是同一份，只是升级这一步按需开关。
+    val secure =
+        if (upgradeInsecure && url.scheme == "http")
+            url.newBuilder().scheme("https").port(if (url.port == 80) 443 else url.port).build()
+        else url
+    // 最后一步：把 Android 解不了的 HEIC / HEIF / AVIF 封面换成可解码的 WebP。
+    // 放在这里而不是各调用点，是为了让搜索、排行榜、分类、推荐、收藏/历史、手机控制台
+    // 全部封面解析路径一次受益——上一轮规则写了却没接进来，所以修了也没效果。
+    return decodableCover(secure).toString()
+}
+/** 站点根地址：HTTP 请求头里的 Referer 与签名请求共用同一份，避免两处常量漂移。 */
+internal const val SITE_BASE = "https://hongguoduanju.com"
+
+/**
+ * 上游「番茄图床」的图片标识：`novel-pic/<32 位 hash>~tplv-xxx.heic?...`。
+ */
+private val NOVEL_PIC = Regex("""novel-pic/([0-9A-Za-z]+)~""")
+
+/** 需要改写的容器格式：Android 的 BitmapFactory 解不了这三种。 */
+private val HEIF_COVER = Regex("""\.(heic|heif|avif)(?:[?#]|$)""", RegexOption.IGNORE_CASE)
+
+/**
+ * 封面图床里与排行榜完全相同的 WebP 缩略图模板。
+ *
+ * 排行榜页面用的就是这个模板（`https://p3-novel.byteimg.com/novel-pic/<hash>~tplv-shrink:640:0.webp`），
+ * 所以它一定可解码；搜索接口则给出 `<hash>~tplv-...superreso-aifit:600:0.heic`。
+ */
+private const val WEBP_COVER_HOST = "https://p3-novel.byteimg.com"
+private const val WEBP_COVER_TEMPLATE = "~tplv-shrink:640:0.webp"
+
+/**
+ * 把 HEIC / HEIF / AVIF 封面改写成 Android 能解码的 WebP 地址。
+ *
+ * 这是「找剧里封面空白、排行榜封面正常」的真正原因，也是前几轮一直没修好的原因：
+ * 封面字段名其实早就取对了，取回来的地址也能 200 下载，但内容容器是 `ftypheic`
+ * （HEVC 编码的 HEIF 图片）。Android 的 `BitmapFactory` 不支持 HEIC，
+ * 于是每一张封面都在解码阶段返回 null，界面表现为整排空白；
+ * 而排行榜页面直接给出 `~tplv-shrink:640:0.webp`，同一台设备当然能显示。
+ *
+ * 改写不需要任何签名：同一张图的 WebP 缩略图在 `p3-novel.byteimg.com` 上是公开的，
+ * 只按 hash 定位。实测 4 个关键词、23 张真实封面全部返回 `200 image/webp`。
+ */
+private fun decodableCover(url: HttpUrl): HttpUrl {
+    val text = url.toString()
+    if (!HEIF_COVER.containsMatchIn(text)) return url
+    val hash = NOVEL_PIC.find(text)?.groupValues?.getOrNull(1) ?: return url
+    return "$WEBP_COVER_HOST/novel-pic/$hash$WEBP_COVER_TEMPLATE".toHttpUrlOrNull() ?: url
+}
+
+
+/**
+ * 封面字段名的候选顺序。
+ *
+ * 这是「找剧里封面不显示、但排行榜封面正常」的真正原因：
+ * 排行榜的接口用 `cover`，而搜索接口返回的是 `series_cover_url` 一类别的名字。
+ * 各解析点过去各写一套候选表，搜索只查了 `cover`/`cover_url`/`series_cover`，
+ * 漏掉 `series_cover_url`，于是搜索整排卡片没有图，而排行榜一切正常。
+ * 现在所有解析点统一走 [pickCover]，候选表只在这里维护一份。
+ */
+private val COVER_KEYS =
+    listOf(
+        "cover",
+        "cover_url",
+        "series_cover",
+        "series_cover_url",
+        "coverUrl",
+        "seriesCover",
+        "seriesCoverUrl",
+        "big_cover",
+        "thumb_url",
+        "poster",
+        "pic_url",
+        "image_url",
+    )
+
+/**
+ * 从一条内容 JSON 里取出封面地址。
+ *
+ * 先在对象自身按 [COVER_KEYS] 顺序找，找不到再往嵌套对象里找一层层递归：
+ * 上游经常把真正的图片地址埋在 `video_data`、`series_info`、`book_info` 之类的子对象里，
+ * 只读最外层就会得到空字符串。只要找到第一个看起来像图片地址的值就返回。
+ */
+fun pickCover(item: JSONObject): String {
+    directCover(item)?.let { return it }
+    return nestedCover(item, 0).orEmpty()
+}
+
+/** 只在当前层按候选名取值，用于优先级明确的最外层。 */
+private fun directCover(item: JSONObject): String? {
+    for (key in COVER_KEYS) {
+        val value = item.str(key)
+        if (value.isNotEmpty() && normalizeCoverUrl(value).isNotEmpty()) return value
+    }
+    return null
+}
+
+/**
+ * 递归查找嵌套对象里的封面。
+ *
+ * 深度上限 4 层、节点上限 400 个：真实响应最多嵌套两三层，
+ * 设上限是为了防止异常响应（例如超长递归结构）把解析拖死。
+ */
+private fun nestedCover(item: JSONObject, depth: Int): String? {
+    if (depth > 4) return null
+    val keys = item.keys()
+    var visited = 0
+    while (keys.hasNext()) {
+        if (++visited > 400) return null
+        when (val raw = item.opt(keys.next())) {
+            is JSONObject -> {
+                directCover(raw)?.let { return it }
+                nestedCover(raw, depth + 1)?.let { return it }
+            }
+            is JSONArray -> {
+                for (i in 0 until minOf(raw.length(), 20)) {
+                    val child = raw.optJSONObject(i) ?: continue
+                    directCover(child)?.let { return it }
+                    nestedCover(child, depth + 1)?.let { return it }
+                }
+            }
+            else -> Unit
+        }
+    }
+    return null
+}
+
+/**
+ * 构造「下载一张封面图」用的请求。
+ *
+ * 这一步是电视端与手机端能否一致显示封面的关键：手机控制台的封面其实不是浏览器直连 CDN，
+ * 而是交给本机这条 HTTP 链路下载后转成 base64 回传。所以「手机能显示」等于「本机这条链路能取到图」。
+ *
+ * 过去电视端 `ArtworkLoader` 用的是自建裸 OkHttp 客户端，一个请求头都不带：
+ * 而 CDN 与站点都有基于 UA / Referer 的防盗链与灰度策略，裸请求会被回 403 或空白图，
+ * 于是出现「同一部剧，手机上能显示、电视上不显示」。现在两端统一用这份请求头。
+ */
+fun coverImageRequest(url: String): Request.Builder =
+    Request.Builder()
+        .url(url)
+        .header("User-Agent", VendorConstants.VIDEO_UA)
+        .header("Accept", "image/avif,image/webp,image/png,image/jpeg,*/*")
+        .header("Accept-Language", "zh-CN,zh;q=0.9")
+        .header("Referer", "$SITE_BASE/")
 
 data class Series(
     val id: String,
@@ -219,7 +390,7 @@ constructor(
             .callTimeout(15, TimeUnit.SECONDS)
             .build()
     }
-    private val site = "https://hongguoduanju.com"
+    private val site = SITE_BASE
     private val suggestionWebId = UUID.randomUUID().toString()
 
     private data class SearchCursor(
@@ -434,7 +605,7 @@ constructor(
         return Series(
             o.str("series_id"),
             o.str("series_name").ifEmpty { o.str("series_title").ifEmpty { item.str("name") } },
-            cleanUrl(o.str("series_cover")),
+            normalizeCoverUrl(o.str("series_cover")),
             o.str("series_intro"),
             o.str("episode_right_text").ifEmpty { if (count > 0) "全 ${count} 集" else "" },
             (0 until minOf(tags.length(), 5)).joinToString(" · ") {

@@ -119,7 +119,7 @@ internal object FilteredDiscoveryParser {
                     Series(
                         id,
                         title,
-                        cleanUrl(video.str("cover")),
+                        normalizeCoverUrl(video.str("cover")),
                         video.str("video_desc"),
                         video.optInt("episode_cnt").takeIf { it > 0 }?.let { "共 $it 集" }.orEmpty(),
                         tags,

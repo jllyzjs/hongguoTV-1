@@ -26,7 +26,6 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import org.robolectric.annotation.LooperMode
 import org.robolectric.shadows.ShadowLooper
-
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [26], qualifiers = "w960dp-h540dp-land-mdpi")
 @LooperMode(LooperMode.Mode.PAUSED)
@@ -336,6 +335,38 @@ class PosterCoverFillTest {
             assertEquals(ImageView.ScaleType.CENTER_CROP, relatedImage.scaleType)
             assertPosterAspect(relatedImage.width, relatedImage.height, "RelatedWorksView card")
         } finally {
+            controller.pause().stop().destroy()
+        }
+    }
+
+    @Test
+    fun artworkLoaderRecoversFromCorruptDiskCacheInsteadOfStayingBlank() {
+        val controller = Robolectric.buildActivity(Activity::class.java).setup()
+        val activity = controller.get()
+        val loader = ArtworkLoader(activity)
+        try {
+            val cache = ArtworkCache(File(activity.applicationContext.cacheDir, "artwork-v1"))
+            val url = "https://example.invalid/corrupt-cover.png"
+            // 模拟下载被截断/写入半成品：磁盘里躺着一段根本不是图片的字节。
+            cache.put(url, ByteArray(64) { 0x00 })
+            assertNotNull("坏缓存文件应已写入，用于复现问题", cache.get(url))
+
+            val view = ImageView(activity).apply { scaleType = ImageView.ScaleType.CENTER_CROP }
+            activity.setContentView(
+                FrameLayout(activity).apply { addView(view, FrameLayout.LayoutParams(140, 200)) }
+            )
+            layout(activity.window.decorView, 960, 540)
+            loader.load(view, url, ArtworkLoader.PRIORITY_FOCUSED)
+
+            // 让工作线程跑完一轮，触发“坏缓存被识别并删除”这条路径。
+            val deadline = System.currentTimeMillis() + 3_000
+            while (cache.get(url) != null && System.currentTimeMillis() < deadline) {
+                Thread.sleep(20)
+                ShadowLooper.idleMainLooper()
+            }
+            assertNull("坏缓存必须被删除，否则该封面会永久空白", cache.get(url))
+        } finally {
+            loader.close()
             controller.pause().stop().destroy()
         }
     }

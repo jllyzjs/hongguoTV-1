@@ -397,22 +397,18 @@ class MainActivity : Activity() {
                         scheduleRecovery()
                 }
             }
-
             override fun onAvailable(network: Network) {
                 changed()
             }
-
             override fun onLost(network: Network) {
                 changed()
             }
-
             override fun onCapabilitiesChanged(
                 network: Network,
                 capabilities: NetworkCapabilities,
             ) {
                 changed()
             }
-
             override fun onBlockedStatusChanged(network: Network, blocked: Boolean) {
                 changed()
             }
@@ -525,9 +521,15 @@ class MainActivity : Activity() {
         panel || playError || recoveryDisplayActive ||
             (controls.visibility == View.VISIBLE && controls.childCount > 0)
 
-    private var playbackStatus: LinearLayout? = null
-    private var playbackClock: TextClock? = null
-    private var playbackNetworkSpeed: TextView? = null
+    /** Top-left corner: the short series/episode name. */
+    private var playbackStatus: TextView? = null
+    /** Top-right corner: the wall clock, redrawn every second by the tick. */
+    private var playbackClock: TextView? = null
+    /** Bottom-left corner: `01:30 / 05:00`, never a percentage. */
+    private var playbackOverlay: TextView? = null
+    /** Bottom-right corner: the live network speed. */
+    private var playbackSpeed: TextView? = null
+    private var lastNetworkSpeedText: String? = null
     private val networkSpeed = PlaybackNetworkSpeed()
     private var transportPlay: TextView? = null
     private var sleepButton: TextView? = null
@@ -557,6 +559,7 @@ class MainActivity : Activity() {
                     updateSeasonBanner()
                     val now = android.os.SystemClock.elapsedRealtime()
                     updatePlaybackNetworkSpeed(now)
+                    refreshPlaybackOverlayText()
                     if (android.util.Log.isLoggable("HGPlayback", android.util.Log.DEBUG) && now - lastPlaybackDiagnosticAt >= 1000) {
                         player?.let { p ->
                             val video = p.videoDecoderCounters?.also { it.ensureUpdated() }
@@ -612,6 +615,16 @@ class MainActivity : Activity() {
     private fun dp(value: Number) = (value.toFloat() * resources.displayMetrics.density).toInt()
 
     private fun widthDp() = resources.displayMetrics.widthPixels / resources.displayMetrics.density
+
+    /** Screen-adaptive overlay sizes so a TV in the living room and a phone stay readable. */
+    private fun playbackOverlayMetrics() = PlaybackOverlayMetrics.forWidth(widthDp())
+
+    /**
+     * Fixed pixel text size. `TextView.textSize = x` is sp and follows the system font scale,
+     * which on TV boxes is often enlarged and would push the overlay over the picture.
+     */
+    private fun playbackTextPx(sp: Float) =
+        PlaybackTextMetrics.px(sp, resources.displayMetrics.density, resources.configuration.fontScale)
 
     private fun lp(
         w: Int = LinearLayout.LayoutParams.MATCH_PARENT,
@@ -2149,11 +2162,9 @@ class MainActivity : Activity() {
                 { catalogFocus = it },
             )
         home.setSideEntry(nav[0])
-        shelves.firstOrNull { it.key == "resume" }?.entries?.firstOrNull()?.let { entry ->
-            home.setLeadingSection(HomeSpotlight(this, entry.series, entry.label, true, ::loadCover) { resume ->
-                openDetail(entry.series, resume)
-            })
-        }
+        // TV home: the "接着上次的故事" spotlight banner is removed on purpose; the 接着看 shelf
+        // below already carries the same resume entry, so nothing is lost.
+        home.setLeadingSection(null)
         homeScreen = home
         body.addView(home, lp(-1, 0).apply { weight = 1f })
         val hot = catalog.filterNot { it.id in library.hidden() }
@@ -2317,7 +2328,13 @@ class MainActivity : Activity() {
                     if (added) favoriteMonitor.check()
                 }
         actions += "查看完整标题" to { tvTools.info("完整标题", series.title, anchor) }
-        if (isHistory() && library.progress(series.id) != null) actions += "管理本机观看记录" to { manageHistory(series, anchor) }
+        // 本机观看记录是全局的一份数据：找剧列表、首页「接着看」、观看记录页都可能长按到它。
+        // 过去只有观看记录页（isHistory()）才给出删除入口，首页「接着看」因此没有删除功能。
+        val hasLocalRecord = library.progress(series.id) != null
+        if (hasLocalRecord) {
+            if (isHistory()) actions += "管理本机观看记录" to { manageHistory(series, anchor) }
+            else actions += "删除观看记录" to { confirmDeleteHistory(series, anchor) }
+        }
         tvTools.choose(
             series.title,
             actions.map { it.first },
@@ -2530,6 +2547,11 @@ class MainActivity : Activity() {
                     lateinit var route: TextView
                     route = setting("播放线路  ·  ${library.playbackRoute.label}") { showRoutePicker(route, false) }
                     toggle("常驻播放进度", library.alwaysShowProgress) { library.alwaysShowProgress = it }
+                    toggle("播放信息显示（播放中常显剧名/时间/进度/网速）", library.showPlaybackOverlay) {
+                        library.showPlaybackOverlay = it
+                        if (it) lastNetworkSpeedText = null
+                        updatePersistentProgress()
+                    }
                     toggle("显示网速", library.showNetworkSpeed) { library.showNetworkSpeed = it }
                     toggle("自动连播", library.autoNext) { library.autoNext = it }
                     toggle("跨季自动连播（需开启自动连播）", library.seasonAutoplay) { library.seasonAutoplay = it }
@@ -2700,6 +2722,18 @@ class MainActivity : Activity() {
                 }
             },
         )
+    }
+
+    /**
+     * 删除本机观看记录（单条）。首页「接着看」、找剧列表长按都走这里，
+     * 删完按当前页面类型刷新，避免在首页误触发整页重绘而丢失焦点。
+     */
+    private fun confirmDeleteHistory(series: Series, anchor: View?) {
+        tvTools.confirm("删除观看记录", "删除《${series.title}》的本机观看进度？收藏会保留。", anchor) {
+            library.removeHistory(series.id)
+            if (catalogFocus == series.id) catalogFocus = ""
+            refreshLibraryCards(series.id, removed = true)
+        }
     }
 
     private fun deleteSelectedHistory(rows: List<WatchProgress>, anchor: View?) {
@@ -3242,25 +3276,45 @@ class MainActivity : Activity() {
             }
             root.addView(seekHint, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
             social.attach(root)
-            playbackStatus = column().apply {
-                gravity = Gravity.END
-                playbackClock = TextClock(this@MainActivity).apply {
-                    format12Hour = "HH:mm"
-                    format24Hour = "HH:mm"
-                    textSize = 18f
-                    setTextColor(Color.WHITE)
-                    setPadding(dp(10), dp(5), dp(10), dp(5))
-                    background = rounded(Color.argb(150, 11, 15, 21))
+            // TV overlay: four independent corner badges, never one crowded line. The title sits
+            // top-left, the wall clock top-right, the elapsed/duration bottom-left and the live
+            // network speed bottom-right, so a long series name can never push the numbers away.
+            val overlay = playbackOverlayMetrics()
+            // Each badge is wrap-content so its rounded background hugs the text, but capped at 42%
+            // of the screen so a long series name can never run under the opposite corner.
+            val cornerWidth = (resources.displayMetrics.widthPixels * .42f).toInt()
+            fun cornerBadge(value: String, size: Float, gravityEnd: Boolean) =
+                text(value, size, Color.WHITE).apply {
+                    maxLines = 1
+                    setSingleLine(true)
+                    ellipsize = if (gravityEnd) TextUtils.TruncateAt.START else TextUtils.TruncateAt.END
+                    setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, playbackTextPx(size))
+                    setShadowLayer(playbackTextPx(2f), 0f, 0f, Color.argb(200, 0, 0, 0))
+                    background = rounded(Color.argb(90, 0, 0, 0))
+                    setPadding(dp(10), dp(4), dp(10), dp(4))
+                    maxWidth = cornerWidth
+                    gravity = if (gravityEnd) Gravity.END or Gravity.CENTER_VERTICAL
+                        else Gravity.START or Gravity.CENTER_VERTICAL
                     isFocusable = false
-                }.also { addView(it, lp(-2, -2)) }
-                playbackNetworkSpeed = text("网速 —", 14f, Color.WHITE).apply {
-                    setPadding(dp(10), dp(5), dp(10), dp(5))
-                    background = rounded(Color.argb(150, 11, 15, 21))
-                    visibility = View.GONE
-                }.also { addView(it, lp(-2, -2)) }
-            }.also { status ->
-                root.addView(status, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.END))
+                }
+            val titleBadge = cornerBadge("", overlay.cornerSp, false).apply {
+                tag = "playback-overlay-title"
             }
+            playbackStatus = titleBadge
+            playbackClock = cornerBadge("", overlay.cornerSp, true).apply {
+                tag = "playback-overlay-clock"
+                setTextColor(Color.argb(230, 255, 255, 255))
+                text = PlaybackOverlayText.wallClock(System.currentTimeMillis())
+            }
+            val clockBadge = playbackClock as TextView
+            val progressBadge = cornerBadge("", overlay.cornerSp, false).apply {
+                tag = "playback-overlay"
+            }
+            playbackOverlay = progressBadge
+            val speedBadge = cornerBadge("", overlay.cornerSp, true).apply {
+                tag = "playback-overlay-speed"
+            }
+            playbackSpeed = speedBadge
             hud =
                 column().apply {
                     background =
@@ -3274,6 +3328,8 @@ class MainActivity : Activity() {
                     maxLines = 1
                     ellipsize = TextUtils.TruncateAt.END
                     setTypeface(null, Typeface.BOLD)
+                    val metrics = playbackOverlayMetrics()
+                    setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, playbackTextPx(metrics.titleSp))
                 }
             val titleRow = row()
             titleRow.addView(playbackTitle, lp(0, -2).apply { weight = 1f })
@@ -3284,7 +3340,10 @@ class MainActivity : Activity() {
                 visibility = View.GONE
             }.also { titleRow.addView(it, lp(-2, -2)) }
             hud.addView(titleRow)
-            playbackText = text("", 15f, Color.LTGRAY).apply { setPadding(0, dp(10), 0, dp(9)) }
+            playbackText = text("", 15f, Color.LTGRAY).apply {
+                setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, playbackTextPx(playbackOverlayMetrics().detailSp))
+                setPadding(0, dp(10), 0, dp(9))
+            }
             hud.addView(playbackText)
             progressBar =
                 ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
@@ -3296,7 +3355,10 @@ class MainActivity : Activity() {
             touchSeekBar = buildTouchSeekBar().also { hud.addView(it, lp(-1, dp(48))) }
             remotePlaybackGuide =
                 text("观看时 ↑ 上一集  ↓ 下一集  ← → 快退/快进\n确认 暂停/继续并打开菜单 · 菜单键 打开菜单", 13f, Color.LTGRAY)
-                    .apply { setPadding(0, dp(12), 0, 0) }
+                    .apply {
+                        setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, playbackTextPx(playbackOverlayMetrics().guideSp))
+                        setPadding(0, dp(12), 0, 0)
+                    }
                     .also { hud.addView(it) }
             controls =
                 column().apply {
@@ -3311,9 +3373,40 @@ class MainActivity : Activity() {
                 },
                 FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM),
             )
+            // Title top-left, clock top-right, progress bottom-left, speed bottom-right. Each badge
+            // owns its own corner, so the four readouts can never squeeze or wrap into each other.
+            // They are added after the bottom menu so the menu can never paint over them.
+            root.addView(
+                titleBadge,
+                FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.START).apply {
+                    topMargin = dp(4)
+                    leftMargin = dp(4)
+                },
+            )
+            root.addView(
+                clockBadge,
+                FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.END).apply {
+                    topMargin = dp(4)
+                    rightMargin = dp(4)
+                },
+            )
+            root.addView(
+                progressBadge,
+                FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.START).apply {
+                    bottomMargin = dp(4)
+                    leftMargin = dp(4)
+                },
+            )
+            root.addView(
+                speedBadge,
+                FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.END).apply {
+                    bottomMargin = dp(4)
+                    rightMargin = dp(4)
+                },
+            )
             fitPlaybackOverlay()
         }
-        playbackTitle.text = "${data.series.title}  ·  第 ${episodeIndex+1} 集"
+        playbackTitle.text = PlaybackTitleText.format(data.series.title, episodeIndex)
         playbackText.text = preparingPlaybackText(recoveryDisplayActive, lastPlaybackFailure, false)
         progressBar.progress = 0
         setTouchOverlayVisible(false)
@@ -3789,7 +3882,7 @@ class MainActivity : Activity() {
         prefetchAttemptAt = 0
         cancelRecovery()
         recovery.reset()
-        playbackTitle.text = "${data.series.title}  ·  第 ${episodeIndex+1} 集"
+        playbackTitle.text = PlaybackTitleText.format(data.series.title, episodeIndex)
         if (panel && completed) {
             if (pendingEpisodeTarget == null) showPanel()
         } else {
@@ -4527,12 +4620,37 @@ class MainActivity : Activity() {
     private fun fitPlaybackOverlay() {
         val side = dp(widthDp() * .05f)
         val bottom = (resources.displayMetrics.heightPixels * .05f).toInt()
-        hud.setPadding(side, dp(20), side, bottom)
-        playbackStatus?.let { status ->
-            val params = status.layoutParams as FrameLayout.LayoutParams
+        // The elapsed/speed badges sit on the safe-area line, so the menu must reserve that line
+        // plus the badge height. Otherwise the expanded menu would run underneath the readouts.
+        val badgeHeight = playbackTextPx(playbackOverlayMetrics().cornerSp).toInt() + dp(8)
+        hud.setPadding(side, dp(20), side, bottom + badgeHeight)
+        // The four corner badges hug the safe-area margin, so they stay clear of TV overscan. Each
+        // keeps WRAP_CONTENT width so its background hugs the text, capped by maxWidth instead.
+        val screenWidth = resources.displayMetrics.widthPixels
+        val cornerWidth = (screenWidth * .42f).toInt()
+        fun fitBadge(badge: TextView?, gravityStart: Boolean, atTop: Boolean) {
+            badge ?: return
+            val params = badge.layoutParams as FrameLayout.LayoutParams
+            // WRAP_CONTENT: the rounded background must follow the text, never a fixed bar.
+            if (params.width != ViewGroup.LayoutParams.WRAP_CONTENT) {
+                params.width = ViewGroup.LayoutParams.WRAP_CONTENT
+            }
+            if (badge.maxWidth != cornerWidth) badge.maxWidth = cornerWidth
+            if (gravityStart) params.leftMargin = side else params.rightMargin = side
+            if (atTop) params.topMargin = bottom else params.bottomMargin = bottom
+            badge.layoutParams = params
+        }
+        fitBadge(playbackStatus, gravityStart = true, atTop = true)
+        fitBadge(playbackOverlay, gravityStart = true, atTop = false)
+        fitBadge(playbackSpeed, gravityStart = false, atTop = false)
+        playbackClock?.let { clock ->
+            val params = clock.layoutParams as FrameLayout.LayoutParams
+            if (params.width != ViewGroup.LayoutParams.WRAP_CONTENT) {
+                params.width = ViewGroup.LayoutParams.WRAP_CONTENT
+            }
             params.topMargin = bottom
             params.rightMargin = side
-            status.layoutParams = params
+            clock.layoutParams = params
         }
     }
 
@@ -4735,23 +4853,84 @@ class MainActivity : Activity() {
     }
 
     private fun updateClock() {
-        playbackClock?.visibility = if (screen == "player" && library.clockMode != 0 &&
-            (library.clockMode == 2 || hud.visibility == View.VISIBLE)) View.VISIBLE else View.GONE
+        // The wall clock is the top-right corner of the four-corner readout. It deliberately does
+        // NOT wait for the first decoded frame: as soon as the player screen is up with the overlay
+        // enabled the clock is up, which is what keeps the corner readable during buffering.
+        val clock = playbackClock ?: return
+        val overlayOn = library.showPlaybackOverlay && !playError && !recoveryDisplayActive
+        clock.visibility = if (screen == "player" && library.clockMode != 0 &&
+            (library.clockMode == 2 || hud.visibility == View.VISIBLE || overlayOn)) View.VISIBLE
+        else View.GONE
+        // Repaint `HH:mm:ss` on the one-second tick; a TextClock would only redraw each minute.
+        if (clock.visibility == View.VISIBLE) {
+            val now = PlaybackOverlayText.wallClock(System.currentTimeMillis())
+            if (clock.text != now) clock.text = now
+        }
     }
 
     private fun updatePlaybackNetworkSpeed(now: Long) {
-        val label = playbackNetworkSpeed ?: return
-        if (!library.showNetworkSpeed) {
-            if (label.visibility != View.GONE) {
-                label.visibility = View.GONE
+        val label = playbackSpeed ?: return
+        // The overlay owns the speed reading: it is part of the always-on TV readout, so it must not
+        // depend on the separate "显示网速" toggle that only drives the bottom menu line.
+        if (!library.showNetworkSpeed && !library.showPlaybackOverlay) {
+            if (lastNetworkSpeedText != null) {
+                lastNetworkSpeedText = null
                 networkSpeed.reset()
+                if (label.isShown) refreshPlaybackOverlayText()
             }
             return
         }
-        label.visibility = View.VISIBLE
-        networkSpeed.sample(now) { TrafficStats.getUidRxBytes(android.os.Process.myUid()) }?.let {
-            if (label.text != it) label.text = it
+        val sampled = networkSpeed.sample(now) { TrafficStats.getUidRxBytes(android.os.Process.myUid()) }
+        if (sampled == null) return
+        val changed = sampled != lastNetworkSpeedText
+        lastNetworkSpeedText = sampled
+        // Redraw only when the reading actually changes, so the 1 s tick does not re-layout.
+        if (changed && label.isShown) refreshPlaybackOverlayText()
+    }
+
+    /** Short title used by the always-on overlay; long series names are clipped, never scaled. */
+    private fun playbackOverlayTitle(): String? =
+        detail?.let { PlaybackTitleText.format(it.series.title, episodeIndex) }
+
+    /** Writes the four corner badges; called from the 1 s tick and on state changes. */
+    private fun refreshPlaybackOverlayText() {
+        val title = playbackStatus
+        val clock = playbackClock
+        val progress = playbackOverlay
+        val speed = playbackSpeed
+        val badges = listOfNotNull(title, progress, speed)
+        fun showAll(visible: Boolean) {
+            val target = if (visible) View.VISIBLE else View.GONE
+            badges.forEach { if (it.visibility != target) it.visibility = target }
         }
+        if (screen != "player" || !library.showPlaybackOverlay || playError || recoveryDisplayActive) {
+            showAll(false)
+            return
+        }
+        val p = player
+        if (!playbackReady || p == null) {
+            showAll(false)
+            return
+        }
+        if (waitingForFirstFrame && !sleepStopped) {
+            showAll(false)
+            return
+        }
+        val duration = p.duration.coerceAtLeast(0)
+        val position = pendingSeek ?: p.currentPosition
+        // Bottom-left corner: `01:30 / 05:00`, never a percentage.
+        val progressText = PlaybackOverlayText.progress(position, duration)
+        if (progress != null && progress.text != progressText) progress.text = progressText
+        // Bottom-right corner: the live speed, independent of the bottom-menu "显示网速" toggle.
+        val speedText = lastNetworkSpeedText.orEmpty()
+        if (speed != null && speed.text != speedText) speed.text = speedText
+        // Top-left corner: the short series/episode name.
+        val titleText = playbackOverlayTitle().orEmpty()
+        if (title != null && title.text != titleText) title.text = titleText
+        // A corner with no content is hidden rather than left as an empty black bar.
+        badges.forEach { it.visibility = if (it.text.isNullOrBlank()) View.GONE else View.VISIBLE }
+        // The wall clock keeps its own visibility rules, driven by updateClock().
+        if (clock != null) updateClock()
     }
 
     private fun showHud() {
@@ -4767,6 +4946,7 @@ class MainActivity : Activity() {
 
     private fun updatePlaybackText() {
         updatePersistentProgress()
+        refreshPlaybackOverlayText()
         val p = player
         transportPlay?.text = if (p?.playWhenReady ?: requestedAutoplay) "暂停" else "播放"
         sleepButton?.text = "定时 ${sleepTimer.label()}"
@@ -4805,8 +4985,15 @@ class MainActivity : Activity() {
                 else -> "正在播放"
             }
         playbackText.text =
-            "$state  ·  ${formatTime(position)} / ${formatTime(duration)}  ·  $quality  ·  ${PlaybackSpeed.label(p.playbackParameters.speed)}" +
-                (if (sleepTimer.active) "  ·  定时 ${sleepTimer.label()}" else "")
+            PlaybackOverlayText.format(
+                state = state,
+                position = position,
+                duration = duration,
+                quality = quality,
+                speed = PlaybackSpeed.label(p.playbackParameters.speed),
+                networkSpeed = lastNetworkSpeedText.takeIf { library.showNetworkSpeed },
+                sleep = if (sleepTimer.active) "定时 ${sleepTimer.label()}" else null,
+            )
         progressBar.progress =
             if (duration > 0) (position * 1000 / duration).toInt().coerceIn(0, 1000) else 0
     }
@@ -4992,7 +5179,16 @@ class MainActivity : Activity() {
     private fun updatePersistentProgress() {
         val bar = persistentBar ?: return
         if (!library.isLoaded) return
-        val visible = PlaybackProgressDisplay.visible(library.alwaysShowProgress, screen == "player", hud.visibility == View.VISIBLE, playError)
+        // The TV overlay owns the in-playback readout, so the line is redundant while it shows.
+        val overlayShowing = playbackOverlay?.visibility == View.VISIBLE && library.showPlaybackOverlay
+        val visible =
+            PlaybackProgressDisplay.visible(
+                enabled = library.alwaysShowProgress || library.showPlaybackOverlay,
+                playingScreen = screen == "player",
+                hudVisible = hud.visibility == View.VISIBLE,
+                failed = playError,
+                always = !overlayShowing,
+            )
         bar.visibility = if (visible) View.VISIBLE else View.GONE
         if (visible) bar.progress = PlaybackProgressDisplay.value(currentPosition(), player?.duration ?: 0L)
     }
@@ -5169,6 +5365,7 @@ class MainActivity : Activity() {
             "自动降低清晰度 ${if (library.autoQualityDowngrade) "开启" else "关闭"}",
             "播放方向 ${if (library.portraitPlayback) "竖屏" else "横屏"}",
             "显示网速 ${if (library.showNetworkSpeed) "开启" else "关闭"}",
+            "播放信息显示 ${if (library.showPlaybackOverlay) "开启" else "关闭"}",
         ), anchor, { choice ->
             main.post {
                 if (screen == "player" && anchor.isAttachedToWindow) when (choice) {
@@ -5189,6 +5386,13 @@ class MainActivity : Activity() {
                     12 -> {
                         library.showNetworkSpeed = !library.showNetworkSpeed
                         updatePlaybackNetworkSpeed(android.os.SystemClock.elapsedRealtime())
+                        showPlaybackSettings(anchor)
+                    }
+                    13 -> {
+                        library.showPlaybackOverlay = !library.showPlaybackOverlay
+                        if (library.showPlaybackOverlay) lastNetworkSpeedText = null
+                        refreshPlaybackOverlayText()
+                        updatePersistentProgress()
                         showPlaybackSettings(anchor)
                     }
                     9 -> {
@@ -5588,7 +5792,9 @@ class MainActivity : Activity() {
         playbackStatus?.visibility = View.GONE
         playbackStatus = null
         playbackClock = null
-        playbackNetworkSpeed = null
+        playbackOverlay = null
+        playbackSpeed = null
+        lastNetworkSpeedText = null
         networkSpeed.reset()
         player = null
         video?.close()

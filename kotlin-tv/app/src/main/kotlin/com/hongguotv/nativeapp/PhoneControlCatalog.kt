@@ -6,6 +6,18 @@ import org.json.JSONArray
 import org.json.JSONObject
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
+/**
+ * 手机控制台用的封面地址整理规则。
+ *
+ * 电视端现在通过 core 的 `normalizeCoverUrl` 使用同一套规则（协议相对补全、明文升级 HTTPS、
+ * 转义修复、拒绝带账号密码的地址），两边结论必须一致——不一致就是「手机上能显示、
+ * 电视上不显示」这类问题的来源。`secureOnly=false` 时保留原始协议，供电视端 HTTP 客户端
+ * 自己决定是否升级，用于排查 CDN 是否支持明文。
+ */
+internal fun phoneCoverUrl(value: String, secureOnly: Boolean = true): String =
+    // 直接复用 core 的同一份实现，避免两边规则再次分叉（分叉就是「手机能显示、电视不能显示」的根）。
+    com.hongguotv.core.normalizeCoverUrl(value, upgradeInsecure = secureOnly)
+
 /** Main-thread snapshots. Retain at most 80 small cards, never bitmaps or complete result pages. */
 internal class PhoneControlCatalog(
     private val library: Library,
@@ -48,19 +60,9 @@ internal class PhoneControlCatalog(
         return entries[id]?.series ?: throw IllegalArgumentException("Expired card")
     }
 
-    private fun safeCover(value: String, secureOnly: Boolean = true): String {
-        if (value.length > 8192 || value.any { it.isISOControl() }) return ""
-        val cleaned = value.trim().replace("\\/", "/")
-            .replace("\\u002F", "/", ignoreCase = true).replace("\\u0026", "&", ignoreCase = true)
-            .replace("&amp;", "&")
-        val absolute = if (cleaned.startsWith("//")) "https:$cleaned" else cleaned
-        val url = absolute.toHttpUrlOrNull() ?: return ""
-        if (url.username.isNotEmpty() || url.password.isNotEmpty()) return ""
-        // Match the TV HTTP client's URL encoding, while keeping the phone page HTTPS-only.
-        val secure = if (secureOnly && url.scheme == "http") url.newBuilder().scheme("https")
-            .port(if (url.port == 80) 443 else url.port).build() else url
-        return secure.toString().takeIf { it.length <= 8192 }.orEmpty()
-    }
+    @androidx.annotation.VisibleForTesting
+    internal fun safeCover(value: String, secureOnly: Boolean = true): String =
+        phoneCoverUrl(value, secureOnly)
 
     fun cover(id: String, expectedScope: Int): String {
         checkScope()
@@ -76,11 +78,23 @@ internal class PhoneControlCatalog(
     fun result(rows: List<RelatedWork>, hasMore: Boolean = false, status: String = ""): JSONObject {
         checkScope()
         val items = JSONArray()
-        rows.take(40).forEach { work ->
+        // 同一部剧在搜索结果里会出现多个版本（不同清晰度/不同季），其中常有几条封面为空。
+        // 过去直接取第一条的封面，正好取到空值那张时整排卡片都不显示图。这里先按 id 归并，
+        // 再从所有版本里挑一张真正可用的封面，和电视端 normalizeCoverUrl 的判断保持一致。
+        rows.take(40).groupBy { it.series.id.take(64) }.forEach { (id, versions) ->
+            val work = versions.first()
             val source = work.series
-            val small = Series(source.id.take(64), source.title.take(200), cover = safeCover(source.cover), badge = source.badge.take(120))
+            // 先挑出「原始地址里真正可用」的那一条：它既用于展示（升级成 HTTPS），
+            // 也用于本机取图（保留原始协议，交给 OkHttp 自己去连）。
+            // 注意不能拿升级后的值再降级回去——协议升级是单向的，降不回来。
+            val usable = versions.asSequence()
+                .map { it.series.cover }
+                .firstOrNull { safeCover(it).isNotEmpty() }
+                .orEmpty()
+            val cover = safeCover(usable)
+            val small = Series(id, source.title.take(200), cover = cover, badge = source.badge.take(120))
             entries.remove(small.id)
-            entries[small.id] = Entry(small, work.upcoming, work.upcoming && small.id.matches(Regex("[0-9]{1,19}")), safeCover(source.cover, secureOnly = false))
+            entries[small.id] = Entry(small, work.upcoming, work.upcoming && small.id.matches(Regex("[0-9]{1,19}")), safeCover(usable, secureOnly = false))
             while (entries.size > 80) entries.remove(entries.keys.first())
             items.put(JSONObject().put("id", small.id).put("title", small.title).put("cover", small.cover).put("badge", work.label + " · " + small.badge)
                 .put("reservationLabel", if (work.upcoming) account.reservationLabel(work) else "")

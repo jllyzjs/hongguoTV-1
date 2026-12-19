@@ -53,7 +53,7 @@ internal object SearchPayload {
                         }.ifEmpty { row.str("cell_name") })
                     if (!id.matches(Regex("[0-9]{1,30}")) || title.isBlank()) continue
                     val count = video.optInt("episode_cnt")
-                    items += Series(id, title, cleanUrl(video.str("cover").ifEmpty { video.str("cover_url") }.ifEmpty { video.str("series_cover") }),
+                    items += Series(id, title, normalizeCoverUrl(video.str("cover").ifEmpty { video.str("cover_url") }.ifEmpty { video.str("series_cover") }),
                         video.str("video_desc").ifEmpty { video.str("series_intro") },
                         if (count > 0) "全 $count 集" else video.str("rec_text"), video.str("sub_title"))
                 }

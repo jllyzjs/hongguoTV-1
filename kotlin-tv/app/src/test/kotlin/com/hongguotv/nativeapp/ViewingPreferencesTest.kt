@@ -6,9 +6,9 @@ import org.junit.Test
 
 class ViewingPreferencesTest {
     @Test fun preservesLegacySoftwareDecodingAndPrefersAnExplicitMode() {
-        assertEquals(VideoDecoderMode.AUTOMATIC, ViewingPreferences.decode(emptyMap<String, Any>()).videoDecoderMode)
+        assertEquals(VideoDecoderMode.COMPATIBLE_HARDWARE, ViewingPreferences.decode(emptyMap<String, Any>()).videoDecoderMode)
         assertEquals(VideoDecoderMode.SOFTWARE_ONLY, ViewingPreferences.decode(mapOf("forceSoftwareDecoding" to true)).videoDecoderMode)
-        assertEquals(VideoDecoderMode.AUTOMATIC, ViewingPreferences.decode(mapOf("forceSoftwareDecoding" to "true")).videoDecoderMode)
+        assertEquals(VideoDecoderMode.COMPATIBLE_HARDWARE, ViewingPreferences.decode(mapOf("forceSoftwareDecoding" to "true")).videoDecoderMode)
         for (mode in VideoDecoderMode.entries) {
             val saved = mapOf("videoDecoderMode" to mode.name, "forceSoftwareDecoding" to true)
             assertEquals(mode, ViewingPreferences.decode(saved).videoDecoderMode)
@@ -37,7 +37,7 @@ class ViewingPreferencesTest {
     @Test fun oldInstallKeepsHomeAndAutoplay() {
         val p = ViewingPreferences.decode(emptyMap<String, Any>())
         assertEquals(0, p.initialTab())
-        assertTrue(p.homeAutoplay)
+        assertFalse("随心看自动播放 defaults off on TV", p.homeAutoplay)
         assertEquals(1, p.clockMode)
     }
     @Test fun everyNavigationTabCanBeSelectedDirectly() {
@@ -54,12 +54,18 @@ class ViewingPreferencesTest {
         val p = ViewingPreferences.decode(mapOf("startupTab" to 9, "clockMode" to -1, "homeAutoplay" to "false"))
         assertEquals(0, p.initialTab())
         assertEquals(1, p.clockMode)
-        assertTrue(p.homeAutoplay)
+        assertFalse("A non-boolean value falls back to the off default", p.homeAutoplay)
     }
-    @Test fun automaticQualityDefaultsOnButPreservesAnExplicitOffChoice() {
-        assertTrue(ViewingPreferences.decode(emptyMap<String, Any>()).autoQualityDowngrade)
-        assertTrue(ViewingPreferences.decode(mapOf("autoQualityDowngrade" to "false")).autoQualityDowngrade)
+    @Test fun automaticQualityDefaultsOffButPreservesAnExplicitChoice() {
+        assertFalse(ViewingPreferences.decode(emptyMap<String, Any>()).autoQualityDowngrade)
+        assertFalse(ViewingPreferences.decode(mapOf("autoQualityDowngrade" to "true")).autoQualityDowngrade)
+        assertTrue(ViewingPreferences.decode(mapOf("autoQualityDowngrade" to true)).autoQualityDowngrade)
         assertFalse(ViewingPreferences.decode(mapOf("autoQualityDowngrade" to false)).autoQualityDowngrade)
+    }
+    @Test fun playbackOverlayIsOnByDefaultAndCanBeTurnedOff() {
+        assertTrue(ViewingPreferences.decode(emptyMap<String, Any>()).showPlaybackOverlay)
+        assertFalse(ViewingPreferences.decode(mapOf("showPlaybackOverlay" to false)).showPlaybackOverlay)
+        assertTrue(ViewingPreferences.decode(mapOf("showPlaybackOverlay" to "false")).showPlaybackOverlay)
     }
 
 }
